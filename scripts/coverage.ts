@@ -89,7 +89,9 @@ if (import.meta.main) {
   ]
     .filter(
       (path) =>
-        path !== "build.ts" && !path.split("/").includes("node_modules"),
+        path !== "build.ts" &&
+        !path.endsWith(".d.ts") &&
+        !path.split("/").includes("node_modules"),
     )
     .map((path) => resolve(runtime, path));
   const directory = resolve(root, "coverage", crypto.randomUUID());

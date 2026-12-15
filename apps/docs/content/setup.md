@@ -9,7 +9,7 @@ Use Bun 1.4.5 in a trusted checkout. Guardian runs project tests, preloads and t
 
 ## Install globally
 
-After the first npm release, install Guardian once for all your projects:
+Install Guardian once for all your projects:
 
 ```sh
 bun install -g @mwillbanks/bun-lsp-guardian
@@ -17,7 +17,7 @@ bun install -g @mwillbanks/bun-lsp-guardian
 
 Run `command -v guardian` to check the executable path. Keep Bun and Guardian on your client's PATH. Install TypeScript 7 and Oxlint in each project.
 
-## Build from source before release
+## Build from source
 
 From the Guardian repository root, run:
 
@@ -34,3 +34,16 @@ The build creates `bin/mcp-lsp-bridge`. Record its absolute path. The compiled s
 3. Inspect `status`, `workspaceStatus`, `pending` and the test, type and lint providers. Expect a workspace `PASS` only when all required checks succeed.
 
 If a provider cannot run, [restore its prerequisites](troubleshooting.md). Next, [verify one edit](verify.md).
+
+## TanStack Intent skills
+
+Guardian includes three skills. The global command reads them without adding dependencies to your project.
+
+```sh
+guardian skills list
+guardian skills load @mwillbanks/bun-lsp-guardian#setup
+guardian skills load @mwillbanks/bun-lsp-guardian#affected
+guardian skills load @mwillbanks/bun-lsp-guardian#handoff
+```
+
+To give agents these commands, run `guardian skills setup` in the project root. It creates or appends to `AGENTS.md` once. It does not change your package manifest or configure an MCP client.

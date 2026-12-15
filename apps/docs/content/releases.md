@@ -5,6 +5,11 @@ description: Check distribution status before installing Guardian.
 
 # Release notes
 
-## Unreleased
+## [Unreleased]
 
-The source checkout includes the MCP bridge, standalone Bun test language server and shared verification owner. [Build from source](setup.md) for local evaluation. The planned package name is `@mwillbanks/bun-lsp-guardian`. Local package tests do not establish npm availability.
+## [0.1.0] - 2026-12-15
+
+- Share Bun test, TypeScript and Oxlint results across MCP clients.
+- Run the Bun test language server independently or use the MCP bridge.
+- Use setup, affected verification and handoff skills to coordinate checks.
+- Run native builds on macOS and Linux with glibc on x64 and arm64.

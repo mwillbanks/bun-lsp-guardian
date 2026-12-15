@@ -6,7 +6,13 @@
       "include-component-in-tag": true,
       "include-v-in-tag": true,
       "bump-minor-pre-major": true,
-      "bump-patch-for-minor-pre-major": true
+      "bump-patch-for-minor-pre-major": true,
+      "skip-changelog": true,
+      "draft": true,
+      "force-tag-creation": true
     }
-  }
+  },
+  "always-update": true,
+  "pull-request-title-pattern": "chore: release bun-lsp-guardian ${version}",
+  "pull-request-footer": "Review the dated notes, package version and lockfile. Update both [Unreleased] sections on main to refresh this candidate."
 }

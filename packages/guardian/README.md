@@ -59,3 +59,16 @@ Use force_run only for an intentional rerun. Send notifications/cancelled with t
 Start each client from the same consumer root with GUARDIAN_SHARED=1. Keep a parent client connected. Assign disjoint edits and share one verification owner. Never terminate that owner to cancel a request.
 
 Hand off ownerId, revision, generation, scope, changed paths, verdict and detail ID. Reuse current evidence without polling. After STALE, an edit, an expired ID or an uncertain handoff, request fresh get_status. Report missing providers explicitly. The parent checks the workspace once after integration.
+
+## TanStack Intent skills
+
+Guardian includes three skills. The global command reads them without adding dependencies to your project.
+
+```sh
+guardian skills list
+guardian skills load @mwillbanks/bun-lsp-guardian#setup
+guardian skills load @mwillbanks/bun-lsp-guardian#affected
+guardian skills load @mwillbanks/bun-lsp-guardian#handoff
+```
+
+To give agents these commands, run `guardian skills setup` in the project root. It creates or appends to `AGENTS.md` once. It does not change your package manifest or configure an MCP client.

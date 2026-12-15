@@ -23,7 +23,16 @@
     "pack:check": "bun scripts/pack-check.ts",
     "skills:check": "bun run intent maintainer validate packages/guardian/skills --check"
   },
+  "packageExtensions": {
+    "@google-automations/git-file-utils@^3.2.0": {
+      "dependencies": {
+        "@octokit/request-error": "^5.1.0"
+      }
+    }
+  },
   "devDependencies": {
+    "@mwillbanks/bun-lsp-guardian": "workspace:*",
+    "release-please": "17.12.0",
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
     "@mwillbanks/bun-revet-scanner": "0.6.0",

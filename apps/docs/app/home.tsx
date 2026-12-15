@@ -123,8 +123,7 @@ export function Home() {
               </button>
             </div>
             <small role="status">
-              {message ||
-                "Global install · Available after the first npm release."}
+              {message || "Install once for all your Bun projects."}
             </small>
           </div>
           <img

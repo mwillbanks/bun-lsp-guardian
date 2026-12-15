@@ -37,6 +37,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@tanstack/intent": "0.5.7",
     "saxes": "6.0.0"
   }
 }

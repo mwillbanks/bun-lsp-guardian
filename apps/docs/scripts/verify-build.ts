@@ -2,6 +2,27 @@ import { resolve } from "node:path";
 import { pages, normalizeBase, pagePath, site } from "../src/pages.ts";
 import type { BuildOptions } from "./build.ts";
 
+export async function verifyInstall(source: string, route: string) {
+  let found = false;
+  let command = "";
+  await new HTMLRewriter()
+    .on("code", {
+      element(element) {
+        command = "";
+        element.onEndTag(() => {
+          if (command.trim() === "bun install -g @mwillbanks/bun-lsp-guardian")
+            found = true;
+        });
+      },
+      text(chunk) {
+        command += chunk.text;
+      },
+    })
+    .transform(new Response(source))
+    .text();
+  if (!found) throw new Error("Missing global installation command: " + route);
+}
+
 export async function verifyBuild(options: BuildOptions = {}): Promise<void> {
   const base = normalizeBase(options.base ?? Bun.env.GUARDIAN_DOCS_BASE ?? "/");
   const out = resolve(
@@ -12,13 +33,8 @@ export async function verifyBuild(options: BuildOptions = {}): Promise<void> {
   for (const page of pages) {
     const route = pagePath(base, page.slug);
     const source = await Bun.file(resolve(out, page.slug, "index.html")).text();
-    if (
-      (page.slug === "" || page.slug === "setup") &&
-      !source
-        .replace(/<[^>]+>/g, "")
-        .includes("bun install -g @mwillbanks/bun-lsp-guardian")
-    )
-      throw new Error("Missing global installation command: " + route);
+    if (page.slug === "" || page.slug === "setup")
+      await verifyInstall(source, route);
     const anchors = new Set<string>();
     const canonical = new URL(pagePath("/", page.slug).slice(1), site.url).href;
     for (const marker of [

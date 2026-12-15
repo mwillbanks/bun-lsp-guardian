@@ -66,6 +66,24 @@ try {
     const executable = join(bin, "guardian");
     assert.equal(Bun.which("guardian", { PATH: env.PATH }), executable);
     assert.ok(realpathSync(executable).startsWith(home + "/"));
+    const catalog = skills.map((skill) => name + "#" + skill);
+    assert.deepEqual(
+      run(root, executable, "skills", "list").split("\n"),
+      catalog,
+    );
+    for (const id of catalog)
+      assert.equal(
+        run(root, executable, "skills", "load", id),
+        (
+          await Bun.file(
+            join(source, "skills", id.split("#")[1]!, "SKILL.md"),
+          ).text()
+        ).trim(),
+      );
+    run(root, executable, "skills", "setup");
+    assert.ok(
+      (await Bun.file(join(root, "AGENTS.md")).text()).includes(catalog[0]!),
+    );
     const globalClient = await connect(root, [executable]);
     try {
       const status = await globalClient.call("get_status");
@@ -97,6 +115,10 @@ try {
   );
   for (const skill of skills) {
     const path = run(root, intent, "load", name + "#" + skill, "--path");
+    assert.equal(
+      run(root, guardian, "skills", "load", name + "#" + skill),
+      (await Bun.file(resolve(root, path)).text()).trim(),
+    );
     assert.equal(
       realpathSync(resolve(root, path)),
       realpathSync(join(installed, "skills", skill, "SKILL.md")),

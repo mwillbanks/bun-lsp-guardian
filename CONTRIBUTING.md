@@ -38,16 +38,17 @@ If npm requires an initial owner publication, obtain separate approval.
 Publish only the verified archive from the release tag.
 Do not add an npm token to GitHub.
 
-Replace the unreleased heading with the release date before tagging version 0.1.0.
-Create the first GitHub release with tag `bun-lsp-guardian-v0.1.0` and reviewed notes.
+Create the first tag `bun-lsp-guardian-v0.1.0` on the reviewed main commit.
+Create a draft GitHub release with that tag and the output from `bun scripts/release-notes.ts render bun-lsp-guardian-v0.1.0`.
 Run Release from that tag with publication enabled after approval.
 For a manual owner publication, use the same run's distribution before approving the environment.
 
 Set the repository variable `GUARDIAN_RELEASES` to `enabled` after bootstrap.
 Allow Actions to create pull requests. Review each automated version and changelog update.
-Before merging, run `bun install --lockfile-only --ignore-scripts` on the release branch.
-Include the updated `bun.lock` in the release pull request.
-Confirm the Guardian workspace version matches the package and manifest. Reject unrelated dependency changes.
+Add matching bullets under `[Unreleased]` in `packages/guardian/CHANGELOG.md` and `apps/docs/content/releases.md` on main.
+Run `bun scripts/release-notes.ts check` before submitting changes.
+Release Please stamps both sections and regenerates the lockfile with Bun. Review the date and reject unrelated changes.
+After npm publication, the workflow uploads assets and publishes the draft with the tagged changelog notes.
 Run Release from the release tag with publication off to verify tagged source and notes without publishing.
 Merging a release pull request triggers qualification and release on main.
 Retry failed jobs in the same run to retain the original archive.

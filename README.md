@@ -4,7 +4,7 @@ Guardian verifies saved files in a Bun workspace. Use it for feedback, not as a 
 
 ## Install and run
 
-After the first npm release, install Guardian globally:
+Install Guardian globally:
 
 ```sh
 bun install -g @mwillbanks/bun-lsp-guardian
@@ -69,3 +69,16 @@ Run `bun run test:coverage` to measure the production runtime, including both en
 ## Documentation
 
 Run `bun run docs:build` and `bun run docs:verify` for the static site. Set `GUARDIAN_DOCS_BASE=/bun-lsp-guardian/` for both commands to check the GitHub Pages path.
+
+## TanStack Intent skills
+
+Guardian includes three skills. The global command reads them without adding dependencies to your project.
+
+```sh
+guardian skills list
+guardian skills load @mwillbanks/bun-lsp-guardian#setup
+guardian skills load @mwillbanks/bun-lsp-guardian#affected
+guardian skills load @mwillbanks/bun-lsp-guardian#handoff
+```
+
+To give agents these commands, run `guardian skills setup` in the project root. It creates or appends to `AGENTS.md` once. It does not change your package manifest or configure an MCP client.

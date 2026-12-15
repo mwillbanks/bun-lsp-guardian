@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## [Unreleased]
 
-Guardian shares Bun test, TypeScript and Oxlint results between MCP clients.
-The package includes setup, affected verification and handoff skills.
-Native builds target macOS and Linux with glibc on x64 and arm64.
+## [0.1.0] - 2026-12-15
+
+- Share Bun test, TypeScript and Oxlint results across MCP clients.
+- Run the Bun test language server independently or use the MCP bridge.
+- Use setup, affected verification and handoff skills to coordinate checks.
+- Run native builds on macOS and Linux with glibc on x64 and arm64.

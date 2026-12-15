@@ -583,4 +583,9 @@ export async function serveMcp(
   }
 }
 
-if (import.meta.main) await serveMcp();
+if (import.meta.main) {
+  if (process.argv[2] === "skills") {
+    const { skills } = await import("./src/intent");
+    console.log(skills(process.argv.slice(3), process.cwd()));
+  } else await serveMcp();
+}

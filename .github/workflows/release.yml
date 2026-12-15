@@ -20,6 +20,7 @@ jobs:
   qualification:
     uses: ./.github/workflows/qualification.yml
   version:
+    concurrency: release-please
     needs: [qualification, checks]
     runs-on: ubuntu-latest
     permissions:
@@ -32,11 +33,36 @@ jobs:
       - id: release
         if: github.event_name == 'push' && vars.GUARDIAN_RELEASES == 'enabled'
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          skip-github-pull-request: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push' && vars.GUARDIAN_RELEASES == 'enabled' && steps.release.outputs['packages/guardian--release_created'] != 'true'
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: github.event_name == 'push' && vars.GUARDIAN_RELEASES == 'enabled' && steps.release.outputs['packages/guardian--release_created'] != 'true'
+        with:
+          bun-version: 1.4.5
+      - if: github.event_name == 'push' && vars.GUARDIAN_RELEASES == 'enabled' && steps.release.outputs['packages/guardian--release_created'] != 'true'
+        run: bun ci --ignore-scripts
+      - name: Stamp reviewed notes and update the release pull request
+        if: github.event_name == 'push' && vars.GUARDIAN_RELEASES == 'enabled' && steps.release.outputs['packages/guardian--release_created'] != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/create-release-pr.ts
       - id: manual
         if: github.event_name == 'workflow_dispatch' && (github.ref_type == 'tag' || inputs.publish)
         run: |
           [[ "$GITHUB_REF" == refs/tags/bun-lsp-guardian-v* ]] || exit 1
           echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+      - name: Require an existing GitHub release
+        if: steps.manual.outputs.tag || steps.release.outputs['packages/guardian--release_created'] == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs['packages/guardian--tag_name'] || steps.manual.outputs.tag }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,body |
+            jq -e --arg tag "$TAG" '.tagName == $tag and (.body | test("[[:alnum:]]"))'
   prepare:
     needs: version
     if: needs.version.outputs.tag != '' || github.event_name == 'workflow_dispatch'
@@ -55,9 +81,10 @@ jobs:
         with:
           pattern: native-*
           merge-multiple: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
       - name: Verify release metadata and asset set
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(jq -er .version packages/guardian/package.json)
           test "$version" = "$(jq -er '.["packages/guardian"]' .release-please-manifest.json)"
@@ -65,18 +92,17 @@ jobs:
           if [[ -n "$TAG" ]]; then
             test "$TAG" = "bun-lsp-guardian-v$version"
             test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
-            notes=$(gh release view "$TAG" --json body --jq .body)
-            grep -q '[[:alnum:]]' <<< "$notes"
-            grep -F "$version" packages/guardian/CHANGELOG.md
-          else
-            test -s packages/guardian/CHANGELOG.md
+            git merge-base --is-ancestor HEAD refs/remotes/origin/main
           fi
+          bun scripts/release-notes.ts check
+          bun scripts/release-notes.ts render "bun-lsp-guardian-v$version" > release-notes.md
           sha256sum guardian.tgz guardian-{darwin,linux-glibc}-{x64,arm64}.tar.gz > SHA256SUMS
           npm publish ./guardian.tgz --access public --ignore-scripts --dry-run
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: distribution
           path: |
+            release-notes.md
             guardian.tgz
             guardian-*.tar.gz
             SHA256SUMS
@@ -125,3 +151,4 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" guardian.tgz guardian-*.tar.gz SHA256SUMS --clobber
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md --draft=false
