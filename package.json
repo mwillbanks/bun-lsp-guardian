@@ -1,0 +1,40 @@
+{
+  "name": "bun-mcp-lsp-guardian",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "hooks:install": "hk install",
+    "hooks:test": "bun scripts/hooks.integration.ts",
+    "format:check": "bun fmt --no-script --check .",
+    "docs:build": "bun run --cwd apps/docs build",
+    "docs:verify": "bun run --cwd apps/docs verify:build",
+    "docs:lint": "vale README.md packages/guardian/README.md apps/docs/content",
+    "build": "bun run packages/guardian/build.ts",
+    "start:mcp": "bun run packages/guardian/mcp-lsp-bridge.ts",
+    "start:lsp": "bun run packages/guardian/bun-test-lsp.ts",
+    "test": "bun test",
+    "test:coverage": "bun scripts/coverage.ts",
+    "qualify": "bun tests/e2e/guardian.ts",
+    "qualify:native": "bun tests/e2e/guardian.ts ./bin/mcp-lsp-bridge",
+    "benchmark": "bun packages/benchmarks/run.ts",
+    "reference": "bun tests/integration/reference.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint packages tests scripts",
+    "pack:check": "bun scripts/pack-check.ts",
+    "skills:check": "bun run intent maintainer validate packages/guardian/skills --check"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
+    "@mwillbanks/bun-revet-scanner": "0.6.0",
+    "@types/bun": "1.4.5",
+    "oxlint": "1.98.0",
+    "typescript": "7.0.2",
+    "@tanstack/intent": "0.5.7"
+  },
+  "packageManager": "bun@1.4.5",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ]
+}

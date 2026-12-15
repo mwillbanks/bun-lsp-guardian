@@ -1,0 +1,135 @@
+import { strict as assert } from "node:assert";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Session } from "../packages/guardian/src/lsp/client";
+import { createConsumer, put } from "../tests/e2e/consumer";
+import { connect } from "../tests/integration/mcp-client";
+
+const source = resolve(import.meta.dir, "../packages/guardian");
+const intent = resolve(import.meta.dir, "../node_modules/.bin/intent");
+const name = "@mwillbanks/bun-lsp-guardian";
+const skills = ["setup", "affected", "handoff"];
+
+function run(cwd: string, ...command: string[]) {
+  const result = Bun.spawnSync(command, { cwd, timeout: 120_000 });
+  assert.equal(
+    result.exitCode,
+    0,
+    result.stderr.toString() + result.stdout.toString(),
+  );
+  return result.stdout.toString().trim();
+}
+
+const root = await createConsumer();
+try {
+  const output = mkdtempSync(join(tmpdir(), "guardian pack "));
+  try {
+    const tarball = join(output, "guardian.tgz");
+    run(source, process.execPath, "pm", "pack", "--filename", tarball);
+    if (Bun.argv[2] === "--output")
+      await Bun.write(Bun.argv[3]!, Bun.file(tarball));
+    const entries = run(output, "tar", "-tzf", tarball).split("\n").sort();
+    const expected = [
+      "package.json",
+      "LICENSE",
+      "README.md",
+      "mcp-lsp-bridge.ts",
+      "bun-test-lsp.ts",
+      ...skills.map((skill) => "skills/" + skill + "/SKILL.md"),
+      ...new Bun.Glob("src/**/*.ts").scanSync({ cwd: source }),
+    ];
+    assert.deepEqual(entries, expected.map((path) => "package/" + path).sort());
+    // Verify the public global CLI without modifying the user's Bun installation.
+    const home = realpathSync(output);
+    const install = join(home, ".bun");
+    const bin = join(install, "bin");
+    const env = {
+      ...process.env,
+      HOME: home,
+      BUN_INSTALL: install,
+      BUN_INSTALL_BIN: bin,
+      BUN_INSTALL_GLOBAL_DIR: join(install, "install/global"),
+      PATH: bin + ":" + process.env.PATH,
+    };
+    function globalBun(...args: string[]) {
+      const result = Bun.spawnSync([process.execPath, ...args], {
+        cwd: home,
+        env,
+        timeout: 120_000,
+      });
+      assert.equal(result.exitCode, 0, result.stderr.toString());
+      return result.stdout.toString().trim();
+    }
+    assert.equal(globalBun("pm", "bin", "-g"), bin);
+    globalBun("install", "-g", tarball);
+    const executable = join(bin, "guardian");
+    assert.equal(Bun.which("guardian", { PATH: env.PATH }), executable);
+    assert.ok(realpathSync(executable).startsWith(home + "/"));
+    const globalClient = await connect(root, [executable]);
+    try {
+      const status = await globalClient.call("get_status");
+      assert.equal(status.status, "PASS", JSON.stringify(status));
+    } finally {
+      await globalClient.close();
+    }
+
+    const manifest = await Bun.file(join(root, "package.json")).json();
+    manifest.devDependencies[name] = "file:" + tarball;
+    put(root, "package.json", JSON.stringify(manifest));
+    run(
+      root,
+      process.execPath,
+      "install",
+      "--ignore-scripts",
+      "--linker=isolated",
+    );
+  } finally {
+    rmSync(output, { recursive: true, force: true });
+  }
+
+  const installed = join(root, "node_modules", name);
+  const guardian = join(root, "node_modules/.bin/guardian");
+  assert.notEqual(realpathSync(installed), realpathSync(source));
+  assert.equal(
+    realpathSync(guardian),
+    realpathSync(join(installed, "mcp-lsp-bridge.ts")),
+  );
+  for (const skill of skills) {
+    const path = run(root, intent, "load", name + "#" + skill, "--path");
+    assert.equal(
+      realpathSync(resolve(root, path)),
+      realpathSync(join(installed, "skills", skill, "SKILL.md")),
+    );
+  }
+
+  const client = await connect(root, [guardian]);
+  try {
+    const result = await client.call("get_status");
+    assert.equal(result.status, "PASS", JSON.stringify(result));
+    for (const provider of ["tests", "types", "lint"])
+      assert.equal(result.providers[provider].state, "PASS");
+  } finally {
+    await client.close();
+  }
+
+  const lsp = new Session([guardian, "--guardian-lsp"], root);
+  try {
+    await lsp.initialize();
+    const result = await lsp.request<{ status: string }>("bunTest/status");
+    assert.equal(result.status, "PASS", JSON.stringify(result));
+    assert.equal(await lsp.request("shutdown"), null);
+  } finally {
+    lsp.close();
+  }
+  console.log(
+    run(
+      resolve(import.meta.dir, ".."),
+      process.execPath,
+      "tests/e2e/guardian.ts",
+      guardian,
+    ),
+  );
+} finally {
+  rmSync(root, { recursive: true, force: true });
+}

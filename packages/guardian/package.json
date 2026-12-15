@@ -1,0 +1,42 @@
+{
+  "name": "@mwillbanks/bun-lsp-guardian",
+  "version": "0.1.0",
+  "description": "Share revision-aware Bun test, TypeScript and Oxlint results through MCP.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "bun",
+    "mcp",
+    "lsp",
+    "tanstack-intent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mwillbanks/bun-lsp-guardian.git",
+    "directory": "packages/guardian"
+  },
+  "homepage": "https://mwillbanks.github.io/bun-lsp-guardian/",
+  "bugs": {
+    "url": "https://github.com/mwillbanks/bun-lsp-guardian/issues"
+  },
+  "peerDependencies": {
+    "typescript": "^7.0.2"
+  },
+  "bin": {
+    "guardian": "./mcp-lsp-bridge.ts"
+  },
+  "files": [
+    "src",
+    "skills",
+    "mcp-lsp-bridge.ts",
+    "bun-test-lsp.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "saxes": "6.0.0"
+  }
+}

@@ -1,0 +1,241 @@
+import { pathToFileURL } from "node:url";
+
+export function frame(message: unknown) {
+  const body = Buffer.from(JSON.stringify(message));
+  return Buffer.concat([
+    Buffer.from("Content-Length: " + body.length + "\r\n\r\n"),
+    body,
+  ]);
+}
+
+export class Frames {
+  private bytes = Buffer.alloc(0);
+
+  *push(chunk: Uint8Array) {
+    this.bytes = Buffer.concat([this.bytes, chunk]);
+    while (this.bytes.length) {
+      const boundary = this.bytes.indexOf("\r\n\r\n");
+      if (boundary < 0 && this.bytes.length <= 8192) return;
+      if (boundary < 0 || boundary > 8192) throw Error("Invalid LSP header");
+      const lengths = this.bytes
+        .toString("ascii", 0, boundary)
+        .split("\r\n")
+        .filter((line) => /^content-length:/i.test(line));
+      const length = Number(
+        /^content-length:\s*(\d+)$/i.exec(lengths[0] ?? "")?.[1],
+      );
+      if (
+        lengths.length !== 1 ||
+        !Number.isSafeInteger(length) ||
+        length < 2 ||
+        length > 64 * 1024 * 1024
+      )
+        throw Error("Invalid LSP Content-Length");
+      const end = boundary + 4 + length;
+      if (end > this.bytes.length) return;
+      const body = this.bytes.subarray(boundary + 4, end);
+      this.bytes = this.bytes.subarray(end);
+      const message = JSON.parse(
+        new TextDecoder("utf8", { fatal: true }).decode(body),
+      );
+      if (message?.jsonrpc !== "2.0") throw Error("Invalid JSON-RPC envelope");
+      yield message;
+    }
+  }
+}
+
+type Pending = {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+};
+export class Session {
+  private child: Bun.Subprocess<"pipe", "pipe", "pipe">;
+  private pending = new Map<number, Pending>();
+  private nextId = 1;
+  private stderr = "";
+  closed = false;
+
+  constructor(
+    private command: string[],
+    private cwd = process.cwd(),
+  ) {
+    const env = { ...process.env };
+    delete env.BUN_BE_BUN;
+    this.child = Bun.spawn(command, {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      env,
+      cwd,
+    });
+    void this.readErrors();
+    void this.read();
+    void this.child.exited.then((code) => this.close("exit " + code));
+  }
+
+  private async readErrors() {
+    try {
+      for await (const chunk of this.child.stderr)
+        this.stderr = (this.stderr + Buffer.from(chunk).toString()).slice(
+          -2048,
+        );
+    } catch (error) {
+      this.stderr = String(error);
+    }
+  }
+
+  private async read() {
+    const frames = new Frames();
+    try {
+      for await (const chunk of this.child.stdout) {
+        for (const message of frames.push(chunk)) {
+          if (message.method) {
+            if (message.id !== undefined)
+              this.send({
+                id: message.id,
+                error: { code: -32601, message: "Unsupported client method" },
+              });
+            continue;
+          }
+          const pending = this.pending.get(message.id);
+          if (!pending) continue;
+          this.pending.delete(message.id);
+          if (message.error || !("result" in message))
+            pending.reject(
+              Error(message.error?.message ?? "Missing RPC result"),
+            );
+          else pending.resolve(message.result);
+        }
+      }
+      this.close("stdout closed");
+    } catch (error) {
+      this.close(String(error));
+    }
+  }
+
+  private send(payload: object) {
+    this.child.stdin.write(frame({ jsonrpc: "2.0", ...payload }));
+    void Promise.resolve(this.child.stdin.flush()).catch((error) =>
+      this.close(String(error)),
+    );
+  }
+
+  request<T>(
+    method: string,
+    params: object = {},
+    timeout = 60_000,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    signal?.throwIfAborted();
+    if (this.closed) return Promise.reject(Error("Provider closed"));
+    const id = this.nextId++;
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(
+        () => this.close(method + " timed out"),
+        timeout,
+      );
+      const cancel = () => {
+        try {
+          this.send({ method: "$/cancelRequest", params: { id } });
+          // The type worker awaits a native API and cannot read messages mid-check.
+          if (method === "guardian/check") this.close("cancelled");
+        } catch (error) {
+          this.close(String(error));
+        }
+      };
+      signal?.addEventListener("abort", cancel, { once: true });
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
+      };
+      this.pending.set(id, {
+        resolve(value) {
+          cleanup();
+          resolve(value as T);
+        },
+        reject(error) {
+          cleanup();
+          reject(error);
+        },
+      });
+      try {
+        this.send({ id, method, params });
+      } catch (error) {
+        this.close(String(error));
+      }
+    });
+  }
+
+  async initialize() {
+    const result = await this.request<{ capabilities: object }>(
+      "initialize",
+      {
+        processId: process.pid,
+        rootUri: pathToFileURL(process.cwd()).href,
+        capabilities: {},
+      },
+      5000,
+    );
+    if (!result?.capabilities) throw Error("Invalid initialize response");
+    this.send({ method: "initialized", params: {} });
+  }
+
+  close(reason = "shutdown") {
+    if (this.closed) return;
+    this.closed = true;
+    const error = Error(
+      this.command.join(" ") +
+        " in " +
+        this.cwd +
+        ": " +
+        reason +
+        " " +
+        this.stderr,
+    );
+    for (const pending of this.pending.values()) pending.reject(error);
+    this.pending.clear();
+    this.child.kill();
+  }
+}
+
+// A lost reply must not replay a potentially completed test run.
+export class Provider {
+  private session?: Session;
+  private failures = 0;
+  private retryAt = 0;
+
+  constructor(private command: string[]) {}
+
+  get active() {
+    return !!this.session && !this.session.closed;
+  }
+
+  async request<T>(method: string, params: object = {}, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    if (!this.session || this.session.closed) {
+      if (performance.now() < this.retryAt) throw Error("Provider restarting");
+      try {
+        this.session = new Session(this.command);
+        await this.session.initialize();
+      } catch (error) {
+        this.session?.close();
+        this.retryAt =
+          performance.now() + Math.min(2000, 50 * 2 ** this.failures++);
+        throw error;
+      }
+    }
+    const result = await this.session.request<T>(
+      method,
+      params,
+      undefined,
+      signal,
+    );
+    signal?.throwIfAborted();
+    this.failures = 0;
+    return result;
+  }
+
+  close() {
+    this.session?.close();
+  }
+}

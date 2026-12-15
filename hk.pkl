@@ -1,0 +1,55 @@
+amends "hk:/Config.pkl"
+
+hooks {
+  ["commit-msg"] {
+    steps {
+      ["commitlint"] { check = "bun run commitlint --edit {{commit_msg_file}}" }
+    }
+  }
+  ["pre-commit"] {
+    stash = "none"
+    steps {
+      ["snapshot"] { check = "bun scripts/hooks.ts staged" }
+      ["secrets"] { check = "bun run bun-revet-scanner scan --kind secrets --download-binaries --fail-on-findings --format sarif --output .revet/sarif/secrets.sarif --staged" }
+    }
+  }
+  ["pre-push"] {
+    steps {
+      ["secrets"] {
+        profiles = List("security")
+        requires_ref_range = true
+        check = "bun run bun-revet-scanner scan --kind secrets --commits {{from_ref}} --commits-head {{to_ref}} --download-binaries --fail-on-findings --format sarif --output .revet/sarif/secrets.sarif"
+      }
+      ["affected-tests"] {
+        requires_ref_range = true
+        check = "bun scripts/hooks.ts range {{from_ref}} {{to_ref}}"
+      }
+      ["code"] {
+        requires_ref_range = true
+        check = "bun scripts/hooks.ts code {{from_ref}} {{to_ref}}"
+      }
+    }
+  }
+  ["check"] {
+    steps {
+      ["bun-fmt"] { check = "bun run format:check" }
+      ["bun-check"] { check = "bun check --no-script -p . && bun check --no-script -p apps/docs" }
+      ["vale"] {
+        glob = List("*.md", "*.mdx")
+        check = "vale {{files}}"
+      }
+      ["secrets"] {
+        profiles = List("security")
+        check = "bun run bun-revet-scanner scan --kind secrets --download-binaries --fail-on-findings --format sarif --output .revet/sarif/secrets.sarif"
+      }
+      ["code"] {
+        profiles = List("security")
+        check = "bun run bun-revet-scanner scan --kind code --download-binaries --fail-on-findings --format sarif --output .revet/sarif/code.sarif"
+      }
+      ["deps"] {
+        profiles = List("security")
+        check = "bun run bun-revet-scanner scan --kind deps --download-binaries --fail-on-findings --format sarif --output .revet/sarif/deps.sarif"
+      }
+    }
+  }
+}

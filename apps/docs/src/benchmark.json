@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-15",
+  "tools": {
+    "typescript": "7.0.2",
+    "oxlint": "1.98.0",
+    "@types/bun": "1.4.5"
+  },
+  "sha256": {
+    "native": "84dde748dc16c83236af5dce46059e4b4555c6cbd3fa8cc4385637df6c3fe772",
+    "packed": "c63cb5777f248b2f8168b884ec6e00c1380de519da5eb5b64c98af733dcdd0c8",
+    "lock": "e5448f7c11219fe3490320340dabfe93e32917c13ed0606240cdde2b5bb2b13b"
+  },
+  "bun": "1.4.5",
+  "os": "darwin",
+  "release": "27.2.0",
+  "cpu": "Apple M5 Max",
+  "smoke": false,
+  "warmups": 5,
+  "trials": 30,
+  "target": "packages/p0/leaf0.ts",
+  "limitations": "Synthetic repeated passing edits. One startup through full verification per mode. CLI knows the suite and runs incremental TypeScript and full lint. Excludes installation and build. Not a productivity estimate.",
+  "results": [
+    {
+      "mode": "packed",
+      "startupMs": 850.846584,
+      "startupSuites": 2000,
+      "suitesPerEdit": 1,
+      "passed": 30,
+      "p50Ms": 151.39391699999942,
+      "p95Ms": 159.31950000000143
+    },
+    {
+      "mode": "native",
+      "startupMs": 1208.0430000000001,
+      "startupSuites": 2000,
+      "suitesPerEdit": 1,
+      "passed": 30,
+      "p50Ms": 150.09654099999898,
+      "p95Ms": 164.6895000000004
+    },
+    {
+      "mode": "targeted-cli",
+      "startupMs": 383.76762499999995,
+      "startupSuites": 2000,
+      "suitesPerEdit": 1,
+      "passed": 30,
+      "p50Ms": 310.26116700000057,
+      "p95Ms": 355.44374999999945
+    }
+  ]
+}

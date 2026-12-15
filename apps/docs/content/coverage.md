@@ -1,0 +1,16 @@
+---
+title: Check coverage
+description: Find untested lines and distinguish consumer coverage from the Guardian release gate.
+---
+
+# Check coverage
+
+## Measure a consumer
+
+Call `get_coverage` with `{"files":["src/math.ts"]}`. A source path selects its consumers. A test path selects that suite. Use `{}` for all tests.
+
+Inspect uncovered executable lines and suite results. Missing measurements do not mean full coverage. Add a case for each missing behavior, save and request coverage again.
+
+## Check Guardian itself
+
+From the Guardian source fixture, run `bun run test:coverage`. The gate runs protocol tests in a separate process. It merges both reports by source path and line. For each file, it takes the larger function count instead of adding overlapping hits. It compares the production module inventory with the coverage report. Missing evidence fails the gate. Lines and functions must each exceed 95% before rounding. Fixtures, benchmark programs and documentation do not count toward the runtime totals.

@@ -1,0 +1,377 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+
+@font-face {
+  font-family: Jakarta;
+  src: url("./jakarta.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+:root {
+  --color-fd-background: #fcfdff;
+  --color-fd-foreground: #07142a;
+  --color-fd-primary: #006457;
+  --color-fd-primary-foreground: white;
+  --color-fd-muted-foreground: #354256;
+  --line: #a1afc1;
+  --bar: #8597ab;
+}
+.dark {
+  --color-fd-background: #050e1b;
+  --color-fd-foreground: #faf6ef;
+  --color-fd-primary: #46f6ca;
+  --color-fd-primary-foreground: #061121;
+  --color-fd-muted-foreground: #c5cfdf;
+  --line: #627082;
+  --bar: #95a2b4;
+}
+.brand,
+.landing header,
+.landing nav,
+.landing button,
+.landing a,
+.actions,
+.command {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+}
+.brand {
+  font-weight: 800;
+  letter-spacing: -0.035em;
+}
+.landing {
+  margin: auto;
+  width: min(88%, 1280px);
+  font:
+    600 clamp(14px, 1.34vw, 20px)/1.45 Jakarta,
+    sans-serif;
+}
+.landing header {
+  position: relative;
+  padding: 1.45em 0 1em;
+  border-bottom: 1px solid var(--line);
+  gap: 2em;
+}
+.landing .brand {
+  font-size: 1.32em;
+}
+.brand img {
+  width: 1.85em;
+}
+.landing #links {
+  display: contents;
+}
+#links > :nth-child(n + 3) {
+  order: 2;
+}
+.landing button {
+  cursor: pointer;
+}
+.landing a:hover,
+.landing button:hover {
+  color: var(--color-fd-primary);
+  text-decoration: underline;
+}
+.landing :focus-visible {
+  outline: 3px solid var(--color-fd-primary);
+  outline-offset: 4px;
+}
+.lookup {
+  margin-left: auto;
+  color: var(--color-fd-muted-foreground);
+  font-size: 0.9em;
+  font-weight: 500;
+  width: 17em;
+  border: 1px solid var(--line);
+  border-radius: 0.55em;
+  padding: 0.48em 0.7em;
+}
+.lookup kbd {
+  margin-left: auto;
+  background: #8997ab33;
+  padding: 0.08em 0.35em;
+  border-radius: 0.25em;
+}
+.landing .hamburger,
+.night,
+.dark .day {
+  display: none;
+}
+.dark .night {
+  display: block;
+}
+.landing svg {
+  width: 1.25em;
+  height: 1.25em;
+}
+.intro {
+  display: grid;
+  grid-template-columns: 50% 50%;
+  align-items: center;
+  padding: 2.5em 0 1.8em;
+}
+.pitch {
+  min-width: 0;
+  position: relative;
+  z-index: 1;
+}
+.landing .kicker,
+.landing h1 span,
+.command span,
+.comparison a,
+.guides svg:first-child {
+  color: var(--color-fd-primary);
+}
+.landing .kicker {
+  font: 600 1em monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.landing h1 {
+  font-size: min(4.48vw, 65px);
+  letter-spacing: -0.028em;
+  font-weight: 800;
+  line-height: 1.08;
+  margin: 0.32em 0;
+  white-space: nowrap;
+}
+.landing p {
+  color: var(--color-fd-muted-foreground);
+  font-weight: 500;
+  font-size: 1.12em;
+  max-width: 25em;
+}
+.actions {
+  margin: 1.5em 0 1.22em;
+  font-size: 1.12em;
+  gap: 1em;
+}
+.actions a {
+  border: 1px solid var(--line);
+  border-radius: 0.5em;
+  padding: 0.54em 1em;
+  font-weight: 800;
+}
+.actions a:first-child {
+  background: var(--color-fd-primary);
+  color: var(--color-fd-primary-foreground);
+  border-color: transparent;
+}
+.command {
+  border: 1px solid var(--line);
+  background: #8199b014;
+  border-radius: 0.55em;
+  padding: 0.78em 1em;
+  font: 500 0.84em/1.5 monospace;
+  width: 93%;
+}
+.command code {
+  overflow: auto;
+  white-space: normal;
+  text-wrap: balance;
+}
+.command button {
+  margin-left: auto;
+}
+.pitch small {
+  display: block;
+  color: var(--color-fd-muted-foreground);
+  font-size: 0.72em;
+  margin-top: 0.6em;
+}
+.warden {
+  width: 110%;
+  max-width: none;
+  margin-left: -8%;
+}
+.comparison {
+  border-block: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: 49% 51%;
+  row-gap: 0.38em;
+  padding: 2em 0;
+}
+.comparison h2 {
+  font-size: 1.87em;
+  letter-spacing: -0.025em;
+  font-weight: 800;
+}
+.comparison p {
+  font-size: 1.04em;
+}
+.comparison a {
+  margin-top: 0.25em;
+}
+.bars {
+  grid-area: 1/2/4;
+  align-self: center;
+}
+.bars div {
+  display: grid;
+  grid-template-columns: 8.6em auto 4em;
+  align-items: center;
+  gap: 1em;
+  font-weight: 700;
+  margin: 0.85em 0;
+}
+.bars i {
+  height: 0.75em;
+  border-radius: 0.23em;
+  background: var(--bar);
+}
+.bars div:first-child i {
+  background: var(--color-fd-primary);
+}
+.bars span:last-child {
+  text-align: right;
+}
+.guides {
+  padding: 2em 0 3em;
+  font-size: 1.12em;
+  font-weight: 800;
+}
+.guides a {
+  width: 33%;
+  justify-content: center;
+  padding: 0.5em 0;
+}
+.guides a + a {
+  border-left: 1px solid var(--line);
+}
+.guides svg:first-child {
+  width: 1.8em;
+  height: 1.8em;
+  margin-right: 0.4em;
+}
+@media (max-width: 1000px) {
+  .landing {
+    width: 92%;
+  }
+  .landing header {
+    gap: 1em;
+  }
+  .lookup {
+    width: auto;
+  }
+  .lookup kbd {
+    display: none;
+  }
+  .comparison h2 {
+    font-size: 1.65em;
+  }
+  .comparison p {
+    font-size: 0.92em;
+  }
+  .guides {
+    font-size: 1em;
+  }
+  .command {
+    font-size: 0.8em;
+  }
+}
+@media (max-width: 767px) {
+  .landing {
+    width: 86%;
+    font-size: clamp(13px, 3.3vw, 19px);
+  }
+  .landing header {
+    padding: 0.8em 0;
+    gap: 0.8em;
+  }
+  .landing .brand {
+    font-size: 1.17em;
+  }
+  .lookup {
+    border: 0;
+    padding: 0.3em;
+    font-size: 1em;
+    color: inherit;
+  }
+  .lookup span,
+  .landing #links {
+    display: none;
+  }
+  .landing .hamburger {
+    display: flex;
+    order: 1;
+  }
+  .landing #links[data-open="true"] {
+    display: flex;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 2;
+    padding: 1.2em;
+    background: var(--color-fd-background);
+    border: 1px solid var(--line);
+    border-radius: 0.5em;
+    gap: 1.2em;
+  }
+  .intro,
+  .comparison {
+    display: block;
+    padding: 1.4em 0;
+  }
+  .landing h1 {
+    font-size: 8.05vw;
+  }
+  .landing .kicker {
+    font-size: 0.88em;
+  }
+  .landing p {
+    font-size: 1.04em;
+  }
+  .actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65em;
+    margin: 1.2em 0;
+    font-size: 1.02em;
+  }
+  .actions a {
+    justify-content: center;
+    flex: 1;
+    padding: 0.7em 0.25em;
+  }
+  .command {
+    width: 100%;
+    font-size: 0.92em;
+    padding: 0.82em;
+  }
+  .warden {
+    width: 94%;
+    margin: 0.7em auto 0;
+  }
+  .comparison h2 {
+    font-size: 5.45vw;
+    margin-bottom: 0.18em;
+  }
+  .bars {
+    font-size: 0.9em;
+    margin: 1.2em 0;
+  }
+  .bars div {
+    gap: 0.6em;
+  }
+  .landing .guides {
+    display: block;
+    padding: 0.5em 0 2em;
+  }
+  .guides a {
+    width: 100%;
+    border: 0;
+    justify-content: flex-start;
+    padding: 1em 0;
+  }
+  .guides svg:last-child {
+    margin-left: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

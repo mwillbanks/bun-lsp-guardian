@@ -1,0 +1,15 @@
+{
+  "pages": [
+    "index",
+    "setup",
+    "clients",
+    "verify",
+    "coverage",
+    "handoff",
+    "reference",
+    "ownership",
+    "troubleshooting",
+    "benchmarks",
+    "releases"
+  ]
+}

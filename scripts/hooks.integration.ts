@@ -1,0 +1,187 @@
+import { strict as assert } from "node:assert";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+  readFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+
+const cwd = mkdtempSync(join(tmpdir(), "guardian-hook-test-"));
+const path = (file: string) => join(cwd, file);
+function run(args: string[], pass = true, input = "") {
+  const result = Bun.spawnSync(args, {
+    cwd,
+    stdin: Buffer.from(input),
+    env: { ...process.env, CI: "1", GIT_TERMINAL_PROMPT: "0" },
+  });
+  const log = result.stdout.toString() + result.stderr.toString();
+  assert.equal(result.success, pass, args.join(" ") + "\n" + log);
+  return log.trim();
+}
+const git = (...args: string[]) => run(["git", ...args]);
+try {
+  git("init", "-b", "main");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.invalid");
+  git("config", "commit.gpgsign", "false");
+  mkdirSync(path("scripts"));
+  mkdirSync(path("tests"));
+  for (const file of [
+    "hk.pkl",
+    "scripts/hooks.ts",
+    "commitlint.config.mjs",
+    ".vale.ini",
+    ".gitignore",
+  ])
+    copyFileSync(file, path(file));
+  symlinkSync(resolve("node_modules"), path("node_modules"), "dir");
+  mkdirSync(path(".vale/styles/config/vocabularies/Guardian"), {
+    recursive: true,
+  });
+  const vocabulary = ".vale/styles/config/vocabularies/Guardian/accept.txt";
+  copyFileSync(vocabulary, path(vocabulary));
+  writeFileSync(path("package.json"), '{\n  "private": true\n}\n');
+  writeFileSync(path("tsconfig.json"), '{ "include": ["sample.ts"] }\n');
+  writeFileSync(path("sample.ts"), "export const x = 1;\n");
+  writeFileSync(
+    path("tests/sample.test.ts"),
+    'import { test } from "bun:test";\ntest("ok", () => {});\n',
+  );
+  writeFileSync(path("unrelated.ts"), "const badFormatting=1;");
+  git("add", ".", ":(exclude)node_modules");
+  git("commit", "-m", "test: create fixture");
+  mkdirSync(path("packages"));
+  symlinkSync(resolve("packages/guardian"), path("packages/guardian"), "dir");
+  const base = git("rev-parse", "HEAD");
+  for (const style of [
+    "Std",
+    "config/scripts",
+    "Google",
+    "A11y",
+    "Readme",
+    "Contributing",
+    "Welcoming",
+    "Tutorial",
+    "Reference",
+    "HowTo",
+    "Explanation",
+  ]) {
+    const dir = join(".vale/styles", style);
+    symlinkSync(resolve(dir), path(dir), "dir");
+  }
+  git("remote", "add", "origin", cwd);
+  run(["hk", "install"]);
+  writeFileSync(path("sample.ts"), "export const x = 2;\n");
+  writeFileSync(path("sample.md"), "# Sample\n");
+  git("add", "sample.ts", "sample.md");
+  const unstaged = "export const x = ;\n";
+  writeFileSync(path("sample.ts"), unstaged);
+  const before = git("write-tree");
+  assert.match(
+    run(["git", "commit", "-m", "not conventional"], false),
+    /type-empty/,
+  );
+  assert.equal(git("write-tree"), before);
+  git("commit", "-m", "test: validate staged content");
+  assert.equal(readFileSync(path("sample.ts"), "utf8"), unstaged);
+  assert.equal(git("show", "HEAD:sample.ts"), "export const x = 2;");
+  const report = JSON.parse(
+    readFileSync(path(".revet/sarif/secrets.sarif"), "utf8"),
+  );
+  assert.equal(report.version, "2.1.0");
+  assert.ok(report.runs.length);
+  const head = git("rev-parse", "HEAD");
+  const range = (a: string, b: string, pass = true) =>
+    run(["bun", "scripts/hooks.ts", "range", a, b], pass);
+  range(base, head);
+  range(head, head);
+  range("unknown", head, false);
+  assert.match(range("origin/HEAD", head), /1 pass/);
+  run(["bun", "scripts/hooks.ts", "code", "origin/HEAD", head]);
+  const push = [
+    "hk",
+    "run",
+    "pre-push",
+    "--from-hook",
+    "--profile",
+    "security",
+    "origin",
+    "fixture",
+  ];
+  const line = (from: string, branch: string) =>
+    "refs/heads/" +
+    branch +
+    " " +
+    head +
+    " refs/heads/" +
+    branch +
+    " " +
+    from +
+    "\n";
+  assert.match(run(push, true, line(base, "main")), /affected-tests/);
+  assert.equal(
+    JSON.parse(readFileSync(path(".revet/sarif/code.sarif"), "utf8")).version,
+    "2.1.0",
+  );
+  run(push, true, line("0".repeat(40), "new"));
+  assert.match(
+    run(push, false, line(base, "main") + line(base, "other")),
+    /multiple|several|range/i,
+  );
+  const synthetic = "ghp_" + "Abc123def45G".repeat(3);
+  writeFileSync(path("sample.md"), "token = " + synthetic + "\n");
+  git("add", "sample.md");
+  const rejected = run(["hk", "run", "pre-commit", "--step", "secrets"], false);
+  const sarif = readFileSync(path(".revet/sarif/secrets.sarif"), "utf8");
+  assert.ok(!rejected.includes(synthetic) && !sarif.includes(synthetic));
+  assert.ok(
+    JSON.parse(sarif).runs.some(
+      (r: { results: unknown[] }) => r.results.length > 0,
+    ),
+  );
+  writeFileSync(path("sample.md"), "# Sample\n");
+  git("add", "sample.md");
+  git("mv", "sample.md", "renamed.md");
+  git("rm", "--cached", "sample.ts");
+  git(
+    "-c",
+    "core.hooksPath=/dev/null",
+    "commit",
+    "--no-verify",
+    "-m",
+    "test: exercise deletion and rename",
+  );
+  range(head, "HEAD");
+  git("rm", "tests/sample.test.ts");
+  git("commit", "--no-verify", "-m", "test: remove discovery");
+  range(head, "HEAD", false);
+  const previous = git("rev-parse", "HEAD");
+  mkdirSync(path("packages/benchmarks"));
+  writeFileSync(
+    path("packages/benchmarks/example.test.ts"),
+    'import { test } from "bun:test";test("colocated failure",()=>{throw Error("BENCHMARK_SENTINEL")});',
+  );
+  git("add", "packages/benchmarks");
+  git("commit", "--no-verify", "-m", "test: add benchmark");
+  assert.match(range(previous, "HEAD", false), /BENCHMARK_SENTINEL/);
+  assert.match(range(head, "HEAD", false), /BENCHMARK_SENTINEL/);
+  mkdirSync(path("tests/utils"), { recursive: true });
+  writeFileSync(path("tests/utils/value.ts"), "export const value=1;");
+  writeFileSync(
+    path("tests/value.test.ts"),
+    'import { test,expect } from "bun:test";import {value} from "./utils/value";test("reverse consumer",()=>expect(value).toBe(2));',
+  );
+  git("add", "tests");
+  git("commit", "--no-verify", "-m", "test: add reverse consumer");
+  writeFileSync(path("tests/utils/value.ts"), "export const value=2;");
+  git("add", "tests");
+  git("commit", "--no-verify", "-m", "test: change value");
+  assert.match(range("HEAD~1", "HEAD"), /reverse consumer/);
+} finally {
+  rmSync(cwd, { recursive: true, force: true });
+}

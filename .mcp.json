@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "guardian": {
+      "command": "bun",
+      "args": ["run", "./packages/guardian/mcp-lsp-bridge.ts"],
+      "env": { "GUARDIAN_SHARED": "1" }
+    }
+  }
+}

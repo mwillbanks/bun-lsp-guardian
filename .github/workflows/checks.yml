@@ -1,0 +1,126 @@
+name: Developer checks
+on:
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  checks:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5
+      - run: vale sync
+      - id: range
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then exit 0; fi
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            BEFORE=$(git merge-base "$BEFORE" HEAD) || exit 0
+          fi
+          echo "base=$BEFORE" >> "$GITHUB_OUTPUT"
+      - uses: jdx/hk-action@010c88ef0d95f8abe028a35e999333363df0ac00 # v0.1.0
+        with:
+          install: false
+          args: --no-fail-fast
+      - if: always() && steps.range.outputs.base != ''
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+        run: bun run commitlint --from "$BASE" --to HEAD
+      - if: always() && steps.range.outputs.base == ''
+        run: git log --format=%B -z | xargs -0 -n1 sh -c 'printf "%s\n" "$1" | bun run commitlint' _
+      - if: always() && steps.range.outputs.base != ''
+        uses: jdx/hk-action@010c88ef0d95f8abe028a35e999333363df0ac00 # v0.1.0
+        with:
+          install: false
+          command: run pre-push
+          files: none
+          args: --profile security --from-ref ${{ steps.range.outputs.base }} --to-ref HEAD --no-fail-fast
+      - name: Preserve range reports before the full scan
+        if: always() && steps.range.outputs.base != ''
+        run: |
+          for report in .revet/sarif/*.sarif; do
+            test -f "$report" || continue
+            mv "$report" ".revet/sarif/range-${report##*/}"
+          done
+      - if: always() && (github.event_name == 'push' || steps.range.outputs.base == '')
+        uses: jdx/hk-action@010c88ef0d95f8abe028a35e999333363df0ac00 # v0.1.0
+        with:
+          install: false
+          args: --profile security --step secrets --step code --step deps --no-fail-fast
+      - if: always() && steps.range.outputs.base == ''
+        run: bun run test
+      - name: Relate scan locations to the checkout
+        if: always()
+        run: |
+          for report in .revet/sarif/*.sarif; do
+            test -f "$report" || continue
+            jq --arg root "$GITHUB_WORKSPACE/" 'walk(
+              if type == "object" and (.uri? | type == "string") then
+                .uri |= (sub("^(file://)?/.*/guardian-hooks-[^/]+/snapshot/"; "")
+                  | ltrimstr("file://" + $root) | ltrimstr($root))
+              else . end)' "$report" > "$RUNNER_TEMP/relative.sarif"
+            mv "$RUNNER_TEMP/relative.sarif" "$report"
+          done
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: revet
+          path: .revet/sarif/*.sarif
+          include-hidden-files: true
+          if-no-files-found: error
+  reports:
+    needs: checks
+    if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revet
+      - if: always() && hashFiles('code.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: code.sarif
+          category: revet-code
+      - if: always() && hashFiles('secrets.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: secrets.sarif
+          category: revet-secrets
+      - if: always() && hashFiles('deps.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: deps.sarif
+          category: revet-deps
+
+      - if: always() && hashFiles('range-code.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: range-code.sarif
+          category: revet-range-code
+      - if: always() && hashFiles('range-secrets.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: range-secrets.sarif
+          category: revet-range-secrets
+      - if: always() && hashFiles('range-deps.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: range-deps.sarif
+          category: revet-range-deps
