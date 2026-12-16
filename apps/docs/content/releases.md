@@ -7,6 +7,7 @@ description: Check distribution status before installing Guardian.
 
 ## [Unreleased]
 
+- Read analytics during brief SQLite locks and finish pending writes before worker shutdown.
 - Set up Guardian for Codex, Claude Code and OpenCode. Check configuration and provider availability with `guardian doctor`.
 - Verify a workstream at handoff and reuse current evidence. Use brief results, subscriptions and skill discovery with compatible clients.
 - Gate an OpenCode command with the optional `guardian-accept` wrapper. Keep explicit verification when the host cannot enforce completion.

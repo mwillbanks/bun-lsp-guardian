@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
+import { openAnalyticsReader } from "../../packages/guardian/src/cli/analytics";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -27,10 +27,11 @@ test("optional worker bounds its queue and persists only normalized counters", a
     expect(await a.close()).toBe(true);
     expect(await a.close()).toBe(true);
     a.record("ping", "ok", 1);
-    const db = new Database(join(home, ".guardian-analytics/events.sqlite"), {
-      readonly: true,
-    });
+    const db = openAnalyticsReader(
+      join(home, ".guardian-analytics/events.sqlite"),
+    );
     try {
+      expect(db.query("PRAGMA busy_timeout").get()).toEqual({ timeout: 2500 });
       expect(db.query("pragma journal_mode").get()).toEqual({
         journal_mode: "wal",
       });
@@ -108,9 +109,9 @@ test("one owner keeps session rows separate and drains only on owner shutdown", 
     await new Promise<void>((resolve) => owner.server.close(() => resolve()));
     expect(await drained.promise).toBe(true);
     expect(shutdowns).toBe(1);
-    const db = new Database(join(home, ".guardian-analytics/events.sqlite"), {
-      readonly: true,
-    });
+    const db = openAnalyticsReader(
+      join(home, ".guardian-analytics/events.sqlite"),
+    );
     try {
       expect(
         db
