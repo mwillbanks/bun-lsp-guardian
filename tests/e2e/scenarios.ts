@@ -95,6 +95,76 @@ export const scenarios: Scenario[] = [
       ),
     affected: tests,
   },
+  {
+    name: "mixed-dynamic",
+    mutate(root) {
+      put(root, "apps/api/helper.js", "export const delta = 1;\n");
+      put(
+        root,
+        "apps/api/helper.d.ts",
+        "export declare const delta: number;\n",
+      );
+      put(
+        root,
+        "apps/api/tsconfig.json",
+        JSON.stringify({ extends: "../../tsconfig.json", include: ["*.ts"] }),
+      );
+      put(
+        root,
+        extra,
+        'import {test,expect} from "bun:test"; test("dynamic",async()=>expect((await import("./helper.js")).delta).toBe(1));\n',
+      );
+    },
+    inventory: tests.length + 1,
+  },
+  {
+    name: "dynamic-failure",
+    mutate: edit("apps/api/helper.js", "export const delta = 2;\n"),
+    failed: [extra],
+  },
+  {
+    name: "dynamic-recovery",
+    mutate(root) {
+      for (const name of [
+        extra,
+        "apps/api/helper.js",
+        "apps/api/helper.d.ts",
+        "apps/api/tsconfig.json",
+      ])
+        rmSync(join(root, name));
+    },
+  },
+  {
+    name: "generated",
+    mutate(root) {
+      put(
+        root,
+        "packages/shared/generated.ts",
+        "export const generated = 0;\n",
+      );
+      put(
+        root,
+        api,
+        apiSource.replace("= value;", "= value + generated;") +
+          'import { generated } from "../../packages/shared/generated";\n',
+      );
+    },
+  },
+  {
+    name: "generated-failure",
+    mutate: edit(
+      "packages/shared/generated.ts",
+      "export const generated = 2;\n",
+    ),
+    failed: [tests[0]],
+  },
+  {
+    name: "generated-recovery",
+    mutate(root) {
+      put(root, api, apiSource);
+      rmSync(join(root, "packages/shared/generated.ts"));
+    },
+  },
   { name: "branch", mutate() {}, coverage: branch },
   {
     name: "covered",

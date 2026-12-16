@@ -70,6 +70,14 @@ export class Coordinator {
     this.shutdown.abort();
     return this.tail;
   }
+  affectedFiles(file?: string) {
+    if (!file || !this.graph || !this.disk) return;
+    return affected({
+      changes: [file],
+      next: this.graph,
+      tests: [...this.disk.files.keys()],
+    }).ids;
+  }
   invalidate(path?: string) {
     if (this.inventory && !this.inventory.changedSinceScan(path)) return false;
     this.epoch++;

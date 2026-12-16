@@ -1,5 +1,6 @@
 // A stdio client owns only its MCP history. One local worker serializes verification.
 // Never replay requests on a broken connection: a forced run may already have executed.
+import { startWriter, validRow, type AnalyticsRow } from "../mcp/telemetry";
 import { createServer, createConnection, type Socket } from "node:net";
 import {
   writeSync,
@@ -13,6 +14,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import {
+  AutoChecks,
+  Interests,
+  type EvidenceSink,
+  type InterestFilter,
+} from "../verification/interests";
 
 type Reply = Record<string, unknown>;
 type Verify = (
@@ -34,7 +41,45 @@ export class VerificationQueue {
   private waiting = new Set<() => Promise<void>>();
   private running = false;
 
-  constructor(private verify: Verify) {}
+  constructor(
+    private verify: Verify,
+    private interests = new Interests(),
+  ) {}
+
+  private auto = new AutoChecks(async (files, signal) => {
+    try {
+      await this.request(
+        "bunTest/status",
+        { files, scope: "affected", compact: true },
+        signal,
+      );
+    } catch {
+      if (!signal.aborted)
+        this.interests.publish({
+          result: { status: "UNAVAILABLE", scope: "affected" },
+          files,
+        });
+    }
+  });
+
+  async subscribe(
+    sink: EvidenceSink,
+    signal: AbortSignal,
+    auto?: InterestFilter,
+  ) {
+    const observer = this.interests.attachInterest({}, sink, signal);
+    if (auto) {
+      const leave = this.auto.enroll(this.interests, auto, signal);
+      try {
+        await this.interests.prepare();
+        signal.throwIfAborted();
+      } catch (error) {
+        leave();
+        observer.dispose();
+        throw error;
+      }
+    }
+  }
 
   private async drain() {
     for (const run of this.waiting) {
@@ -44,7 +89,11 @@ export class VerificationQueue {
     this.running = false;
   }
 
-  request(method: string, args: { files?: string[] }, signal: AbortSignal) {
+  request(
+    method: string,
+    args: { files?: string[]; scope?: string; compact?: boolean },
+    signal: AbortSignal,
+  ) {
     signal.throwIfAborted();
     if (method === "details") return this.verify(method, args, signal, signal);
     const key =
@@ -79,6 +128,11 @@ export class VerificationQueue {
           controller.signal,
           signal,
         );
+        if (!controller.signal.aborted)
+          this.interests.publish({
+            result: { ...reply, coverageMode: method === "bunTest/coverage" },
+            files: args.files ?? [],
+          });
         result.resolve(queueMs === undefined ? reply : { ...reply, queueMs });
       } catch (error) {
         result.reject(error);
@@ -99,8 +153,14 @@ export class VerificationQueue {
 }
 // Codex injects per-session command shims. Remove them from execution as well
 // as discovery; other PATH entries (including empty components) keep their order.
-function ownerEnvironment() {
-  const env = { ...process.env };
+export function ownerEnvironment(source: NodeJS.ProcessEnv = process.env) {
+  const env = { ...source };
+  // Strip client-only correlation IDs from both launch and identity.
+  // Telemetry consent belongs to the connection, not the verification owner.
+  delete env.GUARDIAN_TELEMETRY;
+  delete env.CODEX_THREAD_ID;
+  delete env.OPENCODE_SESSION_ID;
+  delete env.OPENCODE_MESSAGE_ID;
   if (env.PATH !== undefined) {
     const paths = env.PATH.split(":").filter(
       (path) =>
@@ -169,10 +229,13 @@ export async function serveShared(
     writeSync(1, message);
     if (message !== "busy") closeSync(1);
   },
+  interests = new Interests(),
+  createWriter = startWriter,
 ) {
+  let writer: ReturnType<typeof startWriter> | null;
   const path = address(entry, ownerEnvironment());
   const owner = new OwnerLifetime();
-  const queue = new VerificationQueue(verify);
+  const queue = new VerificationQueue(verify, interests);
   function retire() {
     void owner.retire(queue.tail, () => {
       server.close();
@@ -184,6 +247,7 @@ export async function serveShared(
     clearTimeout(idle);
     const disconnectSocket = () => socket.destroy();
     socket.on("error", disconnectSocket);
+    let submit: ((row: AnalyticsRow) => void) | undefined;
     const requests = new Map<number, AbortController>();
     function disconnect() {
       for (const controller of requests.values()) controller.abort();
@@ -199,8 +263,25 @@ export async function serveShared(
     lines.on("line", (line) => {
       try {
         const { id, method, args } = JSON.parse(line);
+        if (method === "analytics") {
+          if (!Array.isArray(args) || args.length > 256) return;
+          for (const row of args) {
+            if (!validRow(row)) continue;
+            try {
+              if (writer === undefined) writer = createWriter() ?? null;
+              submit ??= writer?.session();
+              submit?.(row);
+            } catch {
+              // A failed telemetry allocation must not disconnect a verification client.
+              writer ??= null;
+              return;
+            }
+          }
+          return;
+        }
         if (method === "cancel") {
           requests.get(id)?.abort();
+          requests.delete(id);
           return;
         }
         if (
@@ -211,11 +292,34 @@ export async function serveShared(
             "bunTest/coverage",
             "bunTest/run",
             "details",
+            "subscribe",
           ].includes(method)
         )
           throw Error("Invalid verification request");
         const controller = new AbortController();
         requests.set(id, controller);
+        if (method === "subscribe") {
+          void queue
+            .subscribe(
+              (event, files) => {
+                if (socket.writableLength > 1024 * 1024) {
+                  socket.destroy();
+                  return;
+                }
+                socket.write(JSON.stringify({ id, event, files }) + "\n");
+              },
+              controller.signal,
+              args,
+            )
+            .then(() => {
+              if (!controller.signal.aborted)
+                socket.write(JSON.stringify({ id, result: {} }) + "\n");
+            })
+            .catch(() => {
+              if (!controller.signal.aborted) socket.destroy();
+            });
+          return;
+        }
         void queue
           .request(method, args, controller.signal)
           .then((result) => {
@@ -245,7 +349,10 @@ export async function serveShared(
     return;
   }
   announce("ready:" + path);
-  server.once("close", () => clearTimeout(idle));
+  server.once("close", () => {
+    clearTimeout(idle);
+    void writer?.close();
+  });
   return { server, retire };
 }
 async function dial(path: string) {
@@ -325,8 +432,48 @@ export function sharedVerifier(entry: string, command: string[]) {
   let connecting: Promise<ReturnType<typeof bind>> | undefined;
   let closed = false;
   let sequence = 0;
+  let active: Socket | undefined;
+  let scheduled = false;
+  const rows: AnalyticsRow[] = [];
+  let dropped = 0;
+  function flush() {
+    scheduled = false;
+    const socket = active;
+    if (!rows.length || !socket?.writable || socket.destroyed) return;
+    if (socket.writableLength > 65536) {
+      dropped += rows.length;
+      rows.length = 0;
+      return;
+    }
+    rows[0]![6] += dropped;
+    dropped = 0;
+    try {
+      socket.write(JSON.stringify({ method: "analytics", args: rows }) + "\n");
+    } catch {
+      /* A lost transport must not fail verification. */
+    }
+    rows.length = 0;
+  }
+  function analytics(row: AnalyticsRow) {
+    if (closed) return;
+    if (rows.length === 256) {
+      dropped++;
+      return;
+    }
+    rows.push(row);
+    if (!active || active.destroyed) {
+      if (!connecting)
+        void initialize().catch(() => {
+          rows.length = 0;
+        });
+    } else if (!scheduled) {
+      scheduled = true;
+      queueMicrotask(flush);
+    }
+  }
 
   function bind(socket: Socket) {
+    const listeners = new Map<number, EvidenceSink>();
     const pending = new Map<
       number,
       { resolve(value: Reply): void; reject(error: Error): void }
@@ -338,19 +485,27 @@ export function sharedVerifier(entry: string, command: string[]) {
       for (const call of pending.values())
         call.reject(Error("Lost Guardian owner; request not replayed"));
       pending.clear();
+      for (const sink of listeners.values()) sink({ transition: "gap" }, []);
+      listeners.clear();
     });
     const lines = createInterface({ input: socket });
     lines.on("error", disconnectSocket);
     lines.on("line", (line) => {
       try {
-        const { id, result } = JSON.parse(line);
+        const { id, result, event, files } = JSON.parse(line);
+        if (event) {
+          listeners.get(id)?.(event, files);
+          return;
+        }
         pending.get(id)?.resolve(result);
       } catch {
         socket.destroy();
       }
     });
-    if (closed) socket.destroy();
-    return { socket, pending };
+    active = socket;
+    flush();
+    if (closed) socket.end();
+    return { socket, pending, listeners };
   }
 
   async function initialize() {
@@ -371,6 +526,36 @@ export function sharedVerifier(entry: string, command: string[]) {
   }
   return {
     initialize,
+    analytics,
+    async subscribe(
+      sink: EvidenceSink,
+      signal: AbortSignal,
+      auto?: InterestFilter,
+    ) {
+      const { socket, pending, listeners } = await initialize();
+      signal.throwIfAborted();
+      if (socket.destroyed) throw Error("Lost Guardian owner");
+      const id = ++sequence;
+      const cancel = () => {
+        listeners.delete(id);
+        pending.get(id)?.reject(signal.reason);
+        if (!socket.destroyed)
+          socket.write(JSON.stringify({ id, method: "cancel" }) + "\n");
+      };
+      try {
+        await new Promise<Reply>((resolve, reject) => {
+          pending.set(id, { resolve, reject });
+          listeners.set(id, sink);
+          signal.addEventListener("abort", cancel, { once: true });
+          socket.write(
+            JSON.stringify({ id, method: "subscribe", args: auto }) + "\n",
+          );
+        });
+      } finally {
+        pending.delete(id);
+        if (!pending.size) socket.setTimeout(0);
+      }
+    },
     async request(method: string, args: object, signal: AbortSignal) {
       const { socket, pending } = await initialize();
       signal.throwIfAborted();
@@ -397,8 +582,11 @@ export function sharedVerifier(entry: string, command: string[]) {
     },
     close() {
       closed = true;
+      flush();
       void connecting?.then(
-        ({ socket }) => socket.destroy(),
+        ({ socket }) => {
+          if (!socket.writableEnded) socket.end();
+        },
         () => {},
       );
     },

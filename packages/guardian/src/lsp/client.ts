@@ -58,6 +58,7 @@ export class Session {
   constructor(
     private command: string[],
     private cwd = process.cwd(),
+    private onInvalidate?: (file?: string, affectedFiles?: string[]) => void,
   ) {
     const env = { ...process.env };
     delete env.BUN_BE_BUN;
@@ -90,6 +91,14 @@ export class Session {
       for await (const chunk of this.child.stdout) {
         for (const message of frames.push(chunk)) {
           if (message.method) {
+            if (
+              message.method === "guardian/invalidated" &&
+              message.id === undefined
+            )
+              this.onInvalidate?.(
+                message.params?.file,
+                message.params?.affectedFiles,
+              );
             if (message.id !== undefined)
               this.send({
                 id: message.id,
@@ -200,6 +209,7 @@ export class Session {
 
 // A lost reply must not replay a potentially completed test run.
 export class Provider {
+  onInvalidate?: (file?: string, affectedFiles?: string[]) => void;
   private session?: Session;
   private failures = 0;
   private retryAt = 0;
@@ -215,7 +225,11 @@ export class Provider {
     if (!this.session || this.session.closed) {
       if (performance.now() < this.retryAt) throw Error("Provider restarting");
       try {
-        this.session = new Session(this.command);
+        this.session = new Session(
+          this.command,
+          process.cwd(),
+          this.onInvalidate,
+        );
         await this.session.initialize();
       } catch (error) {
         this.session?.close();

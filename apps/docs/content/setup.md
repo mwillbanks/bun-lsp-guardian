@@ -17,6 +17,32 @@ bun install -g @mwillbanks/bun-lsp-guardian
 
 Run `command -v guardian` to check the executable path. Keep Bun and Guardian on your client's PATH. Install TypeScript 7 and Oxlint in each project.
 
+## Connect in five minutes
+
+The setup, diagnosis and removal commands below require the 0.2.0 preview. With 0.1.0, use [manual configuration](clients.md) instead.
+
+1. Open the project root, not the global installation directory.
+2. Preview the registration. Replace `codex` with `claude` or `opencode` for another client.
+3. Apply the configuration, check the project and restart the client.
+
+```sh
+guardian setup --client codex --dry-run
+guardian setup --client codex
+guardian doctor
+```
+
+Use `--client all` for all three clients. Add `--project` to configure only the current checkout. Choose either automatic or manual configuration, not both.
+
+## Migrate from direct commands
+
+Replace repeated local test, type and lint commands with one verification request after related edits. Keep independent CI. If you work outside an MCP client, use `guardian status` for workspace JSON. For an affected check, pass the changed paths together:
+
+```sh
+guardian status src/cart.ts src/cart.test.ts
+```
+
+Do not run the CLI again if your client already has matching evidence.
+
 ## Build from source
 
 From the Guardian repository root, run:
@@ -47,3 +73,21 @@ guardian skills load @mwillbanks/bun-lsp-guardian#handoff
 ```
 
 To give agents these commands, run `guardian skills setup` in the project root. It creates or appends to `AGENTS.md` once. It does not change your package manifest or configure an MCP client.
+
+## Upgrade or roll back
+
+Record the installed package version before upgrading. Install the new version globally and reconnect all clients from the same project root. Check the advertised tools and request workspace status again.
+
+To roll back, replace the external completion wrapper with explicit workspace verification first. Then disable the optional plugin and cancel subscriptions. Finally, replace `brief` with `compact`. Keep all required providers enabled. If necessary, reinstall the previous package with `bun install -g @mwillbanks/bun-lsp-guardian@VERSION`. Replace `VERSION` with the recorded version. Reconnect and verify all providers.
+
+## Remove Guardian
+
+Use the same client and scope as setup. For a global Codex registration:
+
+```sh
+guardian remove --client codex --dry-run
+guardian remove --client codex
+bun remove -g @mwillbanks/bun-lsp-guardian
+```
+
+Remove other registrations before uninstalling the executable. Remove any optional plugin entry and Guardian guidance you added to the project. Restart the clients.

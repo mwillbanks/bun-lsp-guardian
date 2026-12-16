@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Set up Guardian for Codex, Claude Code and OpenCode. Check configuration and provider availability with `guardian doctor`.
+- Verify a workstream at handoff and reuse current evidence. Use brief results, subscriptions and skill discovery with compatible clients.
+- Gate an OpenCode command with the optional `guardian-accept` wrapper. Keep explicit verification when the host cannot enforce completion.
+- Inspect local verification activity with opt-in SQLite analytics. Shared clients use one writer per owner.
+- Use the workstream features as a developer preview. Keep independent CI checks for release decisions.
+
 ## [0.1.0] - 2026-12-15
 
 - Share Bun test, TypeScript and Oxlint results across MCP clients.

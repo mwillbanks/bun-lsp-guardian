@@ -38,6 +38,9 @@ test("a save during execution invalidates evidence without losing queued coverag
     [],
   );
   expect(calls).toEqual([false, true]);
+  expect(coordinator.affectedFiles()).toBeUndefined();
+  expect(coordinator.affectedFiles("a.test.ts")).toEqual(["a.test.ts"]);
+  await coordinator.close();
 });
 
 test("queued cancellation does not cancel the active request or the next force", async () => {

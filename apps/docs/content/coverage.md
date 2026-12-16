@@ -14,3 +14,7 @@ Inspect uncovered executable lines and suite results. Missing measurements do no
 ## Check Guardian itself
 
 From the Guardian source fixture, run `bun run test:coverage`. The gate runs protocol tests in a separate process. It merges both reports by source path and line. For each file, it takes the larger function count instead of adding overlapping hits. It compares the production module inventory with the coverage report. Missing evidence fails the gate. Lines and functions must each exceed 95% before rounding. Fixtures, benchmark programs and documentation do not count toward the runtime totals.
+
+## Coverage after an update
+
+An event reports a change, not the covered lines. Request `get_coverage` for the same files. Treat missing coverage as incomplete even when the affected tests pass.

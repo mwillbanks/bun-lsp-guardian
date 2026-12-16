@@ -1,0 +1,26 @@
+{
+  "name": "@mwillbanks/opencode-guardian",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./bin/index.js",
+    "./broker": "./bin/broker.js",
+    "./session": "./bin/session.js"
+  },
+  "bin": {
+    "guardian-accept": "./bin/accept.js"
+  },
+  "files": [
+    "bin",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "bun build src/index.ts src/accept.ts src/broker.ts src/session.ts --target bun --outdir bin",
+    "prepack": "bun run build"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.5.1",
+    "gpt-tokenizer": "4.1.2"
+  }
+}

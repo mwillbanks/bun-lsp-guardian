@@ -12,3 +12,11 @@ description: Reuse current evidence between clients without starting another wat
 5. Have the parent call `get_status` with `{}` after integration. Check all providers before accepting the workspace.
 
 Do not poll, force a duplicate run or terminate the shared owner. [Learn what invalidates a result](ownership.md).
+
+## End a subscription
+
+Pass the receipt ID and scope, not a live stream, to the next agent. Cancel your stream by request ID. Keep the parent connected. The next agent must check for intervening edits before relying on the receipt.
+
+## Final acceptance
+
+Require a current workspace `PASS` with every required provider complete. Do not accept pending, unavailable or stale evidence. If the host cannot gate completion, perform this check explicitly before signoff.

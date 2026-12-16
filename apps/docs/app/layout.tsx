@@ -33,7 +33,12 @@ export function Layout({
               url: site.url,
               description: site.description,
               applicationCategory: "DeveloperApplication",
-              operatingSystem: "Cross-platform",
+              operatingSystem: "macOS, Linux (glibc)",
+              image,
+              downloadUrl:
+                "https://www.npmjs.com/package/@mwillbanks/bun-lsp-guardian",
+              sameAs: site.repository,
+              offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
             },
           ],
         }
@@ -70,6 +75,8 @@ export function Layout({
         <meta property="og:description" content={description} />
         <meta property="og:url" content={canonical} />
         <meta property="og:image" content={image} />
+        <meta property="og:image:width" content="1280" />
+        <meta property="og:image:height" content="640" />
         <meta
           property="og:image:alt"
           content="Bun LSP Guardian — Verify once. Share the evidence."

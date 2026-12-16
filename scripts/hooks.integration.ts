@@ -31,6 +31,13 @@ try {
   git("config", "commit.gpgsign", "false");
   mkdirSync(path("scripts"));
   mkdirSync(path("tests"));
+  const workspace = "packages/opencode-guardian";
+  mkdirSync(path(workspace), { recursive: true });
+  writeFileSync(path(workspace + "/package.json"), '{"name":"fixture"}');
+  writeFileSync(
+    path(workspace + "/index.ts"),
+    'export { value } from "fixture-isolated/encoding";',
+  );
   for (const file of [
     "hk.pkl",
     "scripts/hooks.ts",
@@ -50,12 +57,14 @@ try {
   writeFileSync(path("sample.ts"), "export const x = 1;\n");
   writeFileSync(
     path("tests/sample.test.ts"),
-    'import { test } from "bun:test";\ntest("ok", () => {});\n',
+    'import { test, expect } from "bun:test";\nimport { value } from "../packages/opencode-guardian";\ntest("isolated workspace dependency", () => expect(value).toBe(42));\n',
   );
   writeFileSync(path("unrelated.ts"), "const badFormatting=1;");
   git("add", ".", ":(exclude)node_modules");
   git("commit", "-m", "test: create fixture");
-  mkdirSync(path("packages"));
+  const dependency = path(workspace + "/node_modules/fixture-isolated");
+  mkdirSync(dependency, { recursive: true });
+  writeFileSync(join(dependency, "encoding.js"), "export const value = 42;");
   symlinkSync(resolve("packages/guardian"), path("packages/guardian"), "dir");
   const base = git("rev-parse", "HEAD");
   for (const style of [
@@ -98,7 +107,7 @@ try {
   const head = git("rev-parse", "HEAD");
   const range = (a: string, b: string, pass = true) =>
     run(["bun", "scripts/hooks.ts", "range", a, b], pass);
-  range(base, head);
+  assert.match(range(base, head), /isolated workspace dependency/);
   range(head, head);
   range("unknown", head, false);
   assert.match(range("origin/HEAD", head), /1 pass/);

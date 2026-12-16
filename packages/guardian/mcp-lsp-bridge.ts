@@ -1,5 +1,15 @@
 #!/usr/bin/env bun
 import { join } from "node:path";
+import { Interests } from "./src/verification/interests";
+import { EvidenceResources } from "./src/mcp/resources";
+import { projectBrief } from "./src/mcp/receipts";
+import { skillRequest } from "./src/mcp/skills";
+import { createStreams } from "./src/mcp/subscriptions";
+import { taskExtension, taskCapabilities } from "./src/mcp/tasks";
+import { eventsExtension } from "./src/mcp/events";
+import { RpcError } from "./src/mcp/protocol";
+import { recorder, startAnalytics } from "./src/mcp/telemetry";
+import { createDispatcher } from "./src/mcp/dispatch";
 import { existsSync, statSync } from "node:fs";
 import {
   serveShared,
@@ -28,6 +38,7 @@ export async function serveMcp(
   lifecycle: Pick<NodeJS.Process, "once" | "exit"> | undefined = input
     ? undefined
     : process,
+  serial = false,
 ) {
   // Source sessions can run under a compiled Guardian acting as Bun.
   // Session clears BUN_BE_BUN for native children, so select Bun explicitly here.
@@ -308,9 +319,14 @@ export async function serveMcp(
 
   // Diagnostic deltas belong to the requesting stdio client, not its shared owner.
   const history = new Map<string, Map<string, Diagnostic>>();
-  function compact(value: Record<string, unknown>, args: { files?: string[] }) {
+  function compact(
+    value: Record<string, unknown>,
+    args: { files?: string[] },
+    modern: boolean,
+  ) {
     const key = JSON.stringify(args.files?.slice().sort() ?? []);
-    const prior = history.get(key) ?? new Map<string, Diagnostic>();
+    const prior =
+      (!modern && history.get(key)) || new Map<string, Diagnostic>();
     const current = new Map(
       (value.diagnostics as Diagnostic[]).map((d) => [JSON.stringify(d), d]),
     );
@@ -319,7 +335,7 @@ export async function serveMcp(
       Object.values(value.providers as Record<string, Evidence>).every(
         (p) => !p.required || ["PASS", "FAIL"].includes(p.state),
       );
-    if (valid) {
+    if (valid && !modern) {
       history.delete(key);
       if (history.size >= 16) history.delete(history.keys().next().value!);
       history.set(key, current);
@@ -383,170 +399,102 @@ export async function serveMcp(
     !process.argv.includes("--guardian-types")
       ? sharedVerifier(entry, native ? [entry] : [executable, entry])
       : undefined;
-  const tools = [
-    {
-      name: "get_details",
-      method: "details",
-      description:
-        "Retrieve an earlier compact result by owner-issued ID. Historical, not a new verification.",
-    },
-    {
-      name: "get_status",
-      method: "bunTest/status",
-      description:
-        "Check the workspace or pass scope affected and nonempty files for affected tests only.",
-    },
-    {
-      name: "get_coverage",
-      method: "bunTest/coverage",
-      description: "Get uncovered lines from matching coverage evidence.",
-    },
-    {
-      name: "force_run",
-      method: "bunTest/run",
-      description: "Verify selected files or the entire workspace.",
-    },
-  ];
-
-  const verifier = shared ?? new VerificationQueue(handle);
-  const requests = new Map<string | number, AbortController>();
-  let stopping = false;
-
-  async function dispatch(line: string) {
-    let req;
-    try {
-      req = JSON.parse(line);
-    } catch {
-      return send({
-        jsonrpc: "2.0",
-        id: null,
-        error: { code: -32700, message: "Parse error" },
-      });
-    }
-    const id = req?.id ?? null;
-    const fail = (code: number, message: string) =>
-      send({ jsonrpc: "2.0", id, error: { code, message } });
-    const reply = (result: unknown) => send({ jsonrpc: "2.0", id, result });
-    if (req?.jsonrpc !== "2.0" || typeof req.method !== "string")
-      return fail(-32600, "Invalid request");
-    if (req.id === undefined) {
-      if (req.method === "notifications/cancelled")
-        requests.get(req.params?.requestId)?.abort();
-      return;
-    }
-    if (req.method === "initialize") {
-      try {
-        await shared?.initialize();
-      } catch (error) {
-        return fail(-32603, String(error));
-      }
-      return reply({
-        protocolVersion: "2024-11-05",
-        capabilities: { tools: {} },
-        serverInfo: { name: "mcp-lsp-bridge", version: "1.0.0" },
-      });
-    }
-    if (req.method === "ping") return reply({});
-    if (req.method === "tools/list")
-      return reply({
-        tools: tools.map(({ name, description }) => ({
-          name,
-          description,
-          inputSchema: {
-            type: "object",
-            additionalProperties: false,
-            ...(name === "get_details"
-              ? {
-                  required: ["id"],
-                  properties: { id: { type: "string", minLength: 1 } },
-                }
-              : {
-                  properties: {
-                    files: {
-                      type: "array",
-                      items: { type: "string", minLength: 1 },
-                      ...(name === "get_status" ? { minItems: 1 } : {}),
-                    },
-                    ...(name === "get_status"
-                      ? {
-                          scope: { enum: ["affected"] },
-                          compact: { type: "boolean" },
-                        }
-                      : {}),
-                  },
-                }),
-          },
-        })),
-      });
-    if (req.method !== "tools/call") return fail(-32601, "Method not found");
-    const tool = tools.find((t) => t.name === req.params?.name);
-    if (!tool) return fail(-32602, "Unknown tool");
-    const args = req.params.arguments === undefined ? {} : req.params.arguments;
-    if (tool.name === "get_details") {
-      if (
-        !args ||
-        typeof args.id !== "string" ||
-        !args.id ||
-        Object.keys(args).length !== 1
-      )
-        return fail(-32602, "Unknown or expired detail ID");
-    } else if (
-      !args ||
-      typeof args !== "object" ||
-      Array.isArray(args) ||
-      Object.keys(args).some(
-        (key) =>
-          key !== "files" &&
-          (tool.name !== "get_status" || !["compact", "scope"].includes(key)),
-      ) ||
-      ("compact" in args && typeof args.compact !== "boolean") ||
-      (tool.name === "get_status" &&
-        ("files" in args || "scope" in args) &&
-        (args.scope !== "affected" || !args.files?.length)) ||
-      ("files" in args &&
-        (!Array.isArray(args.files) ||
-          args.files.some(
-            (file: unknown) =>
-              typeof file !== "string" || !file.trim() || file.includes("\0"),
-          )))
-    )
-      return fail(-32602, "Invalid tool arguments");
-    if (requests.has(id)) return fail(-32600, "Duplicate request ID");
-    const controller = new AbortController();
-    requests.set(id, controller);
-    void verifier
-      .request(tool.method, args, controller.signal)
-      .then(async (value) => {
-        if (stopping || controller.signal.aborted) return;
-        if (tool.name === "get_details") {
-          if (typeof value.text !== "string") {
-            await fail(-32602, "Unknown or expired detail ID");
-            return;
-          }
-          await reply({ content: [{ type: "text", text: value.text }] });
-          return;
+  const interests = new Interests(ownerId, async () => {
+    await tests.request("bunTest/prepare", {});
+  });
+  tests.onInvalidate = (file, affected) => interests.invalidate(file, affected);
+  const verifier = shared ?? new VerificationQueue(handle, interests);
+  const lifetime = new AbortController();
+  const resources = new EvidenceResources();
+  const streams = createStreams({
+    start: (auto, signal) =>
+      verifier.subscribe(
+        (value, files) => streams.publish(value, files),
+        signal ?? lifetime.signal,
+        auto,
+      ),
+    accepts: (uri) => resources.accepts(uri),
+    matches: (uri, result, files) => resources.update(uri, result, files),
+  });
+  const localAnalytics =
+    shared || process.argv.some((a) => a.startsWith("--guardian-"))
+      ? undefined
+      : startAnalytics();
+  const analytics =
+    shared && process.env.GUARDIAN_TELEMETRY === "1"
+      ? recorder(shared.analytics)
+      : localAnalytics;
+  const { dispatch, stop: stopRequests } = createDispatcher({
+    analytics,
+    send: analytics
+      ? async (message) => {
+          const bytes = await send(message);
+          if ("method" in message && typeof message.method === "string")
+            analytics.record(message.method, "ok", 0, bytes);
+          return bytes;
         }
-        await reply({
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                args.compact && value.id ? compact(value, args) : value,
-              ),
-            },
-          ],
-        });
-      })
-      .catch(async (error) => {
-        if (!stopping && !controller.signal.aborted)
-          await fail(-32603, String(error));
-      })
-      .finally(() => requests.delete(id));
-  }
+      : send,
+    initialize: () => shared?.initialize(),
+    request: (method, args, signal) => verifier.request(method, args, signal),
+    compact,
+    capabilities: {
+      resources: { subscribe: true },
+      extensions: {
+        [eventsExtension]: {},
+        [taskExtension]: taskCapabilities,
+        "io.modelcontextprotocol/skills": { directoryRead: true },
+      },
+    },
+    legacyCapabilities: { resources: { subscribe: true } },
+    async extension(ctx, emit) {
+      if (
+        ctx.method.startsWith("events/") &&
+        !Object.hasOwn(ctx.extensions, eventsExtension)
+      )
+        return;
+      if (
+        (ctx.method.startsWith("skills/") ||
+          ctx.method === "resources/directory/read") &&
+        !Object.hasOwn(ctx.extensions, "io.modelcontextprotocol/skills")
+      )
+        return;
+      if (
+        ctx.method === "resources/read" &&
+        typeof ctx.params.uri === "string"
+      ) {
+        const result = resources.read(ctx.params.uri, ctx.modern);
+        if (result) return result;
+      }
+      try {
+        return (
+          skillRequest(ctx.method, ctx.params) ??
+          (await streams.extension(ctx, emit))
+        );
+      } catch (error) {
+        if (error instanceof RangeError)
+          throw new RpcError(-32602, error.message);
+        throw error;
+      }
+    },
+    format(ctx, value, args) {
+      if (!args.brief) return;
+      const saved = resources.save(
+        value,
+        args.files as string[] | undefined,
+        typeof args.baseline === "string" ? args.baseline : undefined,
+      );
+      return projectBrief(ctx.version, value, {
+        ...compact(value, args, true),
+        ...saved,
+        files: args.files,
+      });
+    },
+  });
 
   function stop() {
-    stopping = true;
-    for (const controller of requests.values()) controller.abort();
+    lifetime.abort();
+    streams.close();
+    stopRequests();
     shared?.close();
     tests.close();
     types.close();
@@ -557,12 +505,14 @@ export async function serveMcp(
   } else if (process.argv.includes("--guardian-types")) {
     await serveTypes();
   } else if (process.argv.includes("--guardian-owner")) {
-    await serveShared(entry, handle, stop);
+    await serveShared(entry, handle, stop, undefined, interests);
   } else {
     for (const signal of ["SIGTERM", "SIGINT"] as const) {
       lifecycle?.once(signal, () => {
         stop();
-        lifecycle.exit(0);
+        if (localAnalytics)
+          void localAnalytics.close().then(lifecycle.exit.bind(lifecycle, 0));
+        else lifecycle.exit(0);
       });
     }
     const decoder = new TextDecoder();
@@ -574,11 +524,12 @@ export async function serveMcp(
         while ((end = buffer.indexOf("\n")) >= 0) {
           const line = buffer.slice(0, end).trim();
           buffer = buffer.slice(end + 1);
-          if (line) await dispatch(line);
+          if (line) await dispatch(line, serial);
         }
       }
     } finally {
       stop();
+      await localAnalytics?.close();
     }
   }
 }
@@ -587,5 +538,26 @@ if (import.meta.main) {
   if (process.argv[2] === "skills") {
     const { skills } = await import("./src/intent");
     console.log(skills(process.argv.slice(3), process.cwd()));
+  } else if (process.argv[2] && !process.argv[2].startsWith("--guardian-")) {
+    const { command } = await import("./src/cli/index");
+    try {
+      if (process.argv[2] === "status") process.env.GUARDIAN_SHARED ??= "1";
+      const result = await command(process.argv.slice(2), serveMcp);
+      console.log(JSON.stringify(result, null, 2));
+      if (
+        result &&
+        typeof result === "object" &&
+        (("ok" in result && !result.ok) ||
+          ("status" in result && result.status !== "PASS"))
+      )
+        process.exitCode = 1;
+    } catch (error) {
+      console.error(
+        error instanceof SyntaxError
+          ? "Invalid configuration syntax"
+          : String(error),
+      );
+      process.exitCode = 1;
+    }
   } else await serveMcp();
 }

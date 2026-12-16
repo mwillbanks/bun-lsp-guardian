@@ -28,6 +28,11 @@ jobs:
           name: reference-${{ github.sha }}
           path: reference.json
       - run: bun run test:coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guardian-lcov
+          path: coverage/**/lcov.info
+          if-no-files-found: error
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5
       - run: vale sync
       - run: bun run hooks:test
@@ -40,6 +45,25 @@ jobs:
           name: qualified-package
           path: guardian.tgz
           if-no-files-found: error
+  coverage:
+    needs: reference
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: guardian-lcov
+          path: coverage
+      - uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
+        with:
+          use_oidc: true
+          directory: coverage
+          fail_ci_if_error: true
   qualify:
     needs: reference
     strategy:
@@ -75,6 +99,10 @@ jobs:
       - run: bun tests/protocol/distribution.ts
       - run: bun tests/protocol/symlinks.ts
       - run: bun tests/protocol/sharing.ts
+      - if: matrix.target == 'linux-glibc-x64'
+        run: |
+          bun packages/benchmarks/field/telemetry-qualification.ts
+          bun packages/benchmarks/field/equal-work.ts
       - run: bun packages/benchmarks/selection-profile.ts --hermetic
       - run: bun packages/benchmarks/fanout.ts > bin/fanout.json
       - run: bun packages/benchmarks/provider-profile.ts --qualify-only

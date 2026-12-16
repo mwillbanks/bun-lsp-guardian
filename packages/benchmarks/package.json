@@ -1,5 +1,8 @@
 {
   "name": "guardian-benchmarks",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "gpt-tokenizer": "4.1.2"
+  }
 }
