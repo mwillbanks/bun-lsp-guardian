@@ -9,6 +9,34 @@ import { outputBounds } from "./decision";
 import { grade } from "./grade";
 type Row = Parameters<typeof attributable>[0];
 
+// Retain every attempted team; incomplete results never enter the paired comparison.
+export function missingResult(row: Row) {
+  return (
+    row.grade === "incomplete" &&
+    row.consistent &&
+    row.reconciled &&
+    !row.counts.unknown &&
+    !row.counts.aborted &&
+    row.metrics.dispatchUnknown &&
+    row.roles
+      .map((r) => r.role)
+      .sort()
+      .join() === "editor,reviewer,signoff,verifier" &&
+    row.roles.some((r) => r.reason === "missing-result") &&
+    row.roles.every(
+      (r) =>
+        !r.recipientMismatch &&
+        !r.categories.mixed &&
+        (r.reason === "missing-result"
+          ? r.status === "incomplete" && !r.usage
+          : r.status === "complete" &&
+            !!r.usage &&
+            !r.unknown &&
+            r.reason !== "isolation"),
+    )
+  );
+}
+
 export function compareSamples(samples: [number, number][]) {
   const totals = samples.reduce(
     ([a, d], [x, y]) => [a + x, d + y] as [number, number],
@@ -96,7 +124,7 @@ export function studyReport(id: string) {
           row.id === key &&
           row.arm === (label === "A" ? "cli" : "guardian"),
       );
-      assert(attributable(row) || timedOut(row));
+      assert(attributable(row) || timedOut(row) || missingResult(row));
       rows.push(row);
       if (row.grade === "pass") {
         assert(

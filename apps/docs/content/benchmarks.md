@@ -7,6 +7,39 @@ description: Compare warm edits with startup costs for native, packed and comman
 
 ## What did agents save?
 
+We ran 70 paired tasks in OpenCode 2.5.1 with GPT-6.3 Astra. Each team had an editor, reviewer, verifier and lead. We compared native commands with a managed Guardian candidate. The managed host tracked edits, passed evidence between agents and checked the final revision. Installing the MCP server alone does not reproduce that workflow.
+
+**Native teams passed 70 of 70 attempts. Managed teams passed 66 of 70.** All four misses came when a reviewer changed the requirement. Three teams lacked a qualifying lead sign-off despite passing checks. One reviewer returned no final result. We retained those attempts without retries. A passing check cannot replace a required review.
+
+| Across 66 pairs where both teams passed |          Native |     Managed |
+| --------------------------------------- | --------------: | ----------: |
+| Agent time before independent grading   |       3,883.5 s |   2,849.8 s |
+| Model input including cache reads       |       5,972,616 |   3,434,605 |
+| Uncached input                          |       1,459,650 |   1,049,204 |
+| Estimated verification output tokens    | 813,129–813,852 | 5,319–6,394 |
+| Discovery tokens                        |               0 |       4,736 |
+| Duplicate suite executions              |          18,365 |          12 |
+
+Managed teams finished faster in 56 pairs and used less input in 63. Total agent time fell 26.6% and input fell 42.5% **among matched successes**. Across all attempts, native teams took 4,128.4 seconds and managed teams took 3,196.1 seconds. Those totals include unsuccessful work, not the cost of correcting it.
+
+### Where did it help?
+
+| Scenario          | Matched pairs | Less agent time | Less input |
+| ----------------- | ------------: | --------------: | ---------: |
+| Diagnostics       |            10 |           45.5% |      69.7% |
+| Failing assertion |            10 |           35.8% |      39.0% |
+| Concurrent edits  |            10 |           32.6% |      36.2% |
+| Leaf edit         |            10 |           31.0% |      33.9% |
+| Revised handoff   |             6 |            8.9% |       5.8% |
+| Transitive change |            10 |            4.3% |      20.6% |
+| Coverage          |            10 |            2.9% |      24.2% |
+
+Large diagnostics dominate output savings. Excluding diagnostics, verification and discovery lower bounds fell from 10,620 to 9,107 tokens. Agent time fell 21.3% and input fell 28.6%. On revised handoffs alone, the combined lower bound **rose** from 810 to 5,142 tokens.
+
+We ran ten repetitions per scenario on disposable Bun projects with seed 42. Independent grading checked the final revision, tests, lint, types and task requirements. The ranges reflect uncertain output attribution, not confidence intervals. Usage for the missing response remains unknown. The study used a frozen candidate before final adapter optimizations. Other workloads shared the machine. These results do not establish a general speedup or equal reliability.
+
+## Earlier four-arm pilot
+
 An OpenCode pilot compared native commands with managed Guardian. Six scenarios passed in both arms. The figures below sum those six pairs, not all attempts.
 
 | Measure                                   | Native commands | Managed Guardian |

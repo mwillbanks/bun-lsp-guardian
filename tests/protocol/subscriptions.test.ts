@@ -6,6 +6,73 @@ import {
   type Fields,
 } from "../../packages/guardian/src/mcp/protocol";
 
+test("owner gaps retire legacy listeners even when notification delivery fails", async () => {
+  const active: AbortSignal[] = [];
+  const frames: object[] = [];
+  const streams = createStreams({
+    now: () => 0,
+    accepts: () => true,
+    start: (_, signal) => {
+      active.push(signal!);
+      return Promise.resolve();
+    },
+  });
+  const subscribe = () =>
+    streams.extension(
+      decodeRequest(
+        {
+          id: 1,
+          method: "resources/subscribe",
+          params: { uri: "guardian://current" },
+        },
+        {},
+        new AbortController().signal,
+      ),
+      async (frame) => {
+        frames.push(frame);
+        throw Error("disconnected");
+      },
+    );
+  await subscribe();
+  streams.publish({ transition: "gap" }, []);
+  expect(active[0]?.aborted).toBe(true);
+  expect(frames).toHaveLength(1);
+  streams.publish({ transition: "gap" }, []);
+  expect(frames).toHaveLength(1);
+  await subscribe();
+  expect(active[1]?.aborted).toBe(false);
+  streams.close();
+  expect(active[1]?.aborted).toBe(true);
+});
+
+test("a failed owner attachment does not retain a subscription", async () => {
+  const signals: AbortSignal[] = [];
+  const streams = createStreams({
+    now: () => 0,
+    accepts: () => true,
+    start: (_, signal) => {
+      signals.push(signal!);
+      return Promise.reject(Error("owner unavailable"));
+    },
+  });
+  for (const id of [1, 2]) {
+    const ctx = decodeRequest(
+      {
+        id,
+        method: "resources/subscribe",
+        params: { uri: "guardian://current" },
+      },
+      {},
+      new AbortController().signal,
+    );
+    await expect(streams.extension(ctx, async () => 1)).rejects.toThrow(
+      "owner unavailable",
+    );
+  }
+  expect(signals.map((s) => s.aborted)).toEqual([true, true]);
+  streams.close();
+});
+
 function fixture() {
   const frames: object[] = [];
   let next = Promise.withResolvers<void>();

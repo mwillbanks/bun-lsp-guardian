@@ -14,6 +14,8 @@
 
 ## Developer preview: 0.2.0
 
+In a [four-agent OpenCode study](https://mwillbanks.github.io/bun-lsp-guardian/benchmarks/), managed teams used 42.5% less model input and 26.6% less agent time across 66 matched successes. Native teams passed 70 of 70 attempts. Managed teams passed 66 of 70. All four misses involved a revised handoff.
+
 Use Bun 1.4.5 with TypeScript 7 and Oxlint in a trusted project. Guardian executes project code. Keep independent CI for release decisions.
 
 Install Guardian globally:

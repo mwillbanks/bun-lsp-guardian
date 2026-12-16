@@ -8,6 +8,7 @@ import { summarizeTeam } from "./cohorts";
 import { withFinalization } from "./broker";
 import { createOpenCodeDriver } from "./opencode";
 import { attributable, timedOut } from "./matrix";
+import { missingResult } from "./study-report";
 
 export async function study(runId: string, quota: string) {
   if (
@@ -80,7 +81,7 @@ export async function study(runId: string, quota: string) {
           attributable(row),
         ]),
       );
-      if (!attributable(row) && !timedOut(row))
+      if (!attributable(row) && !timedOut(row) && !missingResult(row))
         throw Error("Unattributed session: " + id);
     }
 }

@@ -161,10 +161,10 @@ export function Home() {
             </li>
           </ol>
           <p>
-            In six matched OpenCode pilot tasks, managed teams used{" "}
-            <b>31.8% less model input</b> and <b>14.7% less agent time</b> in
-            total. Two tasks took longer.{" "}
-            <a href={sitePath("/benchmarks/")}>Review the pilot and timeouts</a>
+            Across 66 matched OpenCode successes, managed teams used{" "}
+            <b>42.5% less model input</b> and <b>26.6% less agent time</b>.
+            Native teams passed 70 of 70 attempts. Managed teams passed 66.{" "}
+            <a href={sitePath("/benchmarks/")}>See the four missed handoffs</a>
           </p>
         </section>
         <section className="comparison">
