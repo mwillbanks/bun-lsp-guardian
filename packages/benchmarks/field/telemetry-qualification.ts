@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { dirname, join, resolve, delimiter } from "node:path";
-import { Database } from "bun:sqlite";
+import { openAnalyticsReader } from "../../guardian/src/cli/analytics";
 import { openBroker } from "../../opencode-guardian/src/broker";
 import { record } from "../../guardian/src/mcp/protocol";
 import { scriptedDriver } from "./actors";
@@ -20,7 +20,7 @@ async function committedOperations(path: string) {
   }
 }
 function readOperations(path: string) {
-  const db = new Database(path, { readonly: true });
+  const db = openAnalyticsReader(path);
   try {
     if (
       !db

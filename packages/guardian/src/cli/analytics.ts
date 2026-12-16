@@ -1,6 +1,18 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+// SQLite can hold an exclusive lock during WAL recovery or final checkpoint.
+export function openAnalyticsReader(path: string) {
+  const reader = new Database(path, { readonly: true });
+  try {
+    reader.exec("PRAGMA busy_timeout=2500");
+    return reader;
+  } catch (error) {
+    reader.close();
+    throw error;
+  }
+}
+
 export function analytics(home: string, args: string[]) {
   const rest = args.slice();
   if (rest.at(-2) === "--format" && rest.at(-1) === "json") rest.splice(-2);
@@ -24,7 +36,7 @@ export function analytics(home: string, args: string[]) {
     throw Error(
       "No local data. Enable GUARDIAN_TELEMETRY=1 and restart Guardian.",
     );
-  const db = new Database(path, { readonly: true });
+  const db = openAnalyticsReader(path);
   try {
     const columns = db
       .query<{ name: string }, []>("PRAGMA table_info(events)")

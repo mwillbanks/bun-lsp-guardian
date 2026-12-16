@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { openAnalyticsReader } from "../../packages/guardian/src/cli/analytics";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -121,9 +121,9 @@ test("bridge negotiates skills and streams connection-local verification receipt
         acknowledged.resolve(message);
       return 1;
     });
-    const db = new Database(join(dir, ".guardian-analytics/events.sqlite"), {
-      readonly: true,
-    });
+    const db = openAnalyticsReader(
+      join(dir, ".guardian-analytics/events.sqlite"),
+    );
     try {
       expect(
         db

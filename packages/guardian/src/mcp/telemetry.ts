@@ -35,7 +35,7 @@ function flush(){
  batch=[];
 }
 self.onmessage=({data})=>{
- if(data===null){flush();db.close();postMessage("done");return}
+ if(data===null){flush();insert.finalize();db.close(true);postMessage("done");return}
  const [session,credits,rows]=data;
  for(const row of rows)batch.push([session,credits,row]);
  if(batch.length>=64)flush();
