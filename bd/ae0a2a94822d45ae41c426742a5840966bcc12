@@ -1,0 +1,23 @@
+.release-please-manifest.json
+  s_8bd3f9c88bd85f::t_95623fa50dda61 1
+scripts/create-release-pr.test.ts
+  s_8bd3f9c88bd85f::t_62be1e86217179 2-11
+scripts/create-release-pr.ts
+  s_8bd3f9c88bd85f::t_4a6e64bc2d19a6 83-96,104-112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bdae0a2a94822d45ae41c426742a5840966bcc12",
+  "prompts": {},
+  "sessions": {
+    "s_8bd3f9c88bd85f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2779e-69c2-7c11-9e95-9cd42a1a6aef",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
