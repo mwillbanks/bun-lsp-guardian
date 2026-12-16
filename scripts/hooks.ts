@@ -4,7 +4,14 @@ import {
   isConfig,
   snapshot,
 } from "../packages/guardian/src/workspace/inventory";
-import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -104,14 +111,22 @@ export function verify(mode: string, base?: string, head?: string) {
       if (!initial && !files.length && mode !== "code") return;
     }
     run(["git", "checkout-index", "--all", "--prefix=" + cwd + "/"], ".", env);
-    for (const dir of [
-      ".",
-      "apps/docs",
-      "packages/guardian",
-      "packages/benchmarks",
-    ]) {
+    // Mirror Bun's isolated installs for packages/* and apps/* without
+    // traversing tracked symlinks or evaluating globs from the target commit.
+    const dirs = ["."];
+    const directory = (path: string) =>
+      lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
+    for (const parent of ["packages", "apps"]) {
+      const tree = join(cwd, parent);
+      if (!directory(tree) || !directory(parent)) continue;
+      for (const child of readdirSync(tree, { withFileTypes: true })) {
+        const dir = join(parent, child.name);
+        if (child.isDirectory() && directory(dir)) dirs.push(dir);
+      }
+    }
+    for (const dir of dirs) {
       const modules = join(dir, "node_modules");
-      if (existsSync(modules) && existsSync(join(cwd, dir)))
+      if (existsSync(modules))
         symlinkSync(resolve(modules), join(cwd, modules), "dir");
     }
     const childEnv = { ...process.env };

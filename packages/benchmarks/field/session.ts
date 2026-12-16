@@ -45,6 +45,7 @@ export interface Attempt {
 export async function runSession(
   spec: SessionSpec,
   driver: Driver,
+  gradeMode: "sandbox" | "scripted" = "sandbox",
 ): Promise<Attempt> {
   const { pair, arm, roleMs, sessionMs, id = pair.key + "-" + arm } = spec;
   const { scenario } = pair;
@@ -284,7 +285,7 @@ export async function runSession(
             scenario,
             frozen,
             signal,
-            driver !== scriptedDriver,
+            gradeMode === "sandbox" && driver !== scriptedDriver,
           );
         } finally {
           clean.cleanup();

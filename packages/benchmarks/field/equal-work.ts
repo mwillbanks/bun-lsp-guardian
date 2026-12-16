@@ -281,6 +281,7 @@ export async function replay(
   const a = await runSession(
     { pair, arm, sessionMs: 120000, roleMs: 60000 },
     controlled,
+    "scripted",
   );
   const required = scenario === "handoff" || splitEdits ? 2 : 1;
   const { unknown, testProcesses, ownerStarts, ownerRestarts } = a.ledger;
