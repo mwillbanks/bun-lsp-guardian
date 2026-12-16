@@ -10,7 +10,7 @@
     "format": "bun fmt ."
   },
   "dependencies": {
-    "fumadocs-core": "16.19.7",
+    "fumadocs-core": "16.20.1",
     "fumadocs-mdx": "15.6.4",
     "fumadocs-ui": "16.19.7",
     "react": "19.3.1",
