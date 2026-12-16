@@ -148,9 +148,7 @@ function ownerEnvironment(f: Fixture, guardian: string) {
     PATH: [
       f.cache,
       join(f.root, "node_modules/.bin"),
-      "/opt/homebrew/bin",
-      "/usr/bin",
-      "/bin",
+      process.env.PATH,
       dirname(guardian),
     ].join(":"),
     GUARDIAN_SHARED: "1",
