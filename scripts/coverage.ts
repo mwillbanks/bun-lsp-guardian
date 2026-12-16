@@ -90,6 +90,9 @@ if (import.meta.main) {
     .filter(
       (path) =>
         path !== "build.ts" &&
+        // Generated npm bundles are exercised separately by pack-check.
+        path !== "adapter/index.js" &&
+        path !== "adapter/accept.js" &&
         !path.endsWith(".d.ts") &&
         !path.split("/").includes("node_modules"),
     )

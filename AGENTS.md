@@ -2,8 +2,11 @@
 
 - **Never** execute `bun test`, `tsc`, `tsrs`, or `oxlint` via bash/shell tools.
 - Guardian replaces gate-runner here. Do not start a second watcher, sidecar database or parallel validation service.
-- After saving a coherent edit, call Guardian `get_status` with `{"scope":"affected","files":["changed/path.ts"],"compact":true}`. Include all changed paths.
-- Share one owner across cooperating agents. Reuse current evidence. Do not poll, force a repeat for reassurance, or run workspace checks after every edit.
+- Finish related edits before verification. Check early only when feedback changes the next decision or a project gate requires it.
+- Reuse verified evidence only for current matching requirements and scope. Do not poll, reconfirm, or discover tools or skills routinely.
+- When host-managed verification is active, rely on it at handoff and finalization. Otherwise, when a handoff requires evidence or work ends, call get_status once with scope affected, all changed files and brief true.
+- The lead checks the integrated workspace only when required. Never promote affected PASS to workspace PASS. Repair failures and report incomplete checks.
+- Share one owner across cooperating agents. Do not pair a current MCP result with a redundant CLI check.
 - Inspect status, workspaceStatus, pending, generation and provider states. Retrieve existing detail with `get_details({"id":"returned-id"})`. A scoped PASS does not certify the workspace.
 - Use `get_coverage` for required coverage and `force_run` only for intentional reruns. Ask the parent agent to complete workspace verification once with unscoped `get_status` when required.
 - Hand off the ownerId, revision, generation, scope, changed paths, verdict and detail ID. Treat details as historical, not fresh verification.
@@ -13,7 +16,7 @@
 
 ## Guardian skills
 
-Use `bun run intent list` to discover installed skills. Load the relevant skill before configuring Guardian, checking edits or sharing verification results:
+Load only the needed workflow when setup, verification or handoff guidance is missing:
 
 - `bun run intent load @mwillbanks/bun-lsp-guardian#setup`
 - `bun run intent load @mwillbanks/bun-lsp-guardian#affected`

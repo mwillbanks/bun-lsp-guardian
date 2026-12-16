@@ -36,6 +36,8 @@ try {
       "README.md",
       "mcp-lsp-bridge.ts",
       "bun-test-lsp.ts",
+      "adapter/index.js",
+      "adapter/accept.js",
       ...skills.map((skill) => "skills/" + skill + "/SKILL.md"),
       ...new Bun.Glob("src/**/*.ts").scanSync({ cwd: source }),
     ];
@@ -66,6 +68,14 @@ try {
     const executable = join(bin, "guardian");
     assert.equal(Bun.which("guardian", { PATH: env.PATH }), executable);
     assert.ok(realpathSync(executable).startsWith(home + "/"));
+    const accept = join(bin, "guardian-accept");
+    assert.ok(realpathSync(accept).startsWith(home + "/"));
+    const unchanged = Bun.spawnSync(
+      [accept, "--", process.execPath, "-e", "process.exit(0)"],
+      { cwd: root, env, timeout: 30000 },
+    );
+    assert.equal(unchanged.exitCode, 0, unchanged.stderr.toString());
+    assert.match(unchanged.stderr.toString(), /no verification claimed/i);
     const catalog = skills.map((skill) => name + "#" + skill);
     assert.deepEqual(
       run(root, executable, "skills", "list").split("\n"),
@@ -81,9 +91,13 @@ try {
         ).trim(),
       );
     run(root, executable, "skills", "setup");
-    assert.ok(
-      (await Bun.file(join(root, "AGENTS.md")).text()).includes(catalog[0]!),
-    );
+    const guidance = await Bun.file(join(root, "AGENTS.md")).text();
+    assert.ok(guidance.includes("Reuse verified evidence"));
+    assert.ok(guidance.includes("brief true"));
+    assert.ok(guidance.includes("host-managed verification"));
+    assert.ok(!catalog.some((id) => guidance.includes(id)));
+    run(root, executable, "skills", "setup");
+    assert.equal(await Bun.file(join(root, "AGENTS.md")).text(), guidance);
     const globalClient = await connect(root, [executable]);
     try {
       const status = await globalClient.call("get_status");
@@ -106,6 +120,12 @@ try {
     rmSync(output, { recursive: true, force: true });
   }
 
+  run(
+    root,
+    process.execPath,
+    "-e",
+    'import plugin from "@mwillbanks/bun-lsp-guardian/opencode";if(!plugin)throw Error("Missing adapter")',
+  );
   const installed = join(root, "node_modules", name);
   const guardian = join(root, "node_modules/.bin/guardian");
   assert.notEqual(realpathSync(installed), realpathSync(source));

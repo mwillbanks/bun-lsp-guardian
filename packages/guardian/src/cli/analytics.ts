@@ -1,0 +1,81 @@
+import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+export function analytics(home: string, args: string[]) {
+  const rest = args.slice();
+  if (rest.at(-2) === "--format" && rest.at(-1) === "json") rest.splice(-2);
+  const mode = rest[0] ?? "summary";
+  if (
+    rest.length > 1 ||
+    ![
+      "summary",
+      "sessions",
+      "tools",
+      "performance",
+      "duplicates",
+      "export",
+    ].includes(mode)
+  )
+    throw Error(
+      "Expected sessions|tools|performance|duplicates|export [--format json]",
+    );
+  const path = join(home, ".guardian-analytics/events.sqlite");
+  if (!existsSync(path))
+    throw Error(
+      "No local data. Enable GUARDIAN_TELEMETRY=1 and restart Guardian.",
+    );
+  const db = new Database(path, { readonly: true });
+  try {
+    const columns = db
+      .query<{ name: string }, []>("PRAGMA table_info(events)")
+      .all()
+      .map((c) => c.name);
+    const keyed = columns.includes("request_key");
+    const aggregate =
+      "count(*) events, count(distinct session) sessions, sum(executed) executed, sum(reused) reused, sum(dropped) dropped, sum(bytes) bytes";
+    if (mode === "export")
+      return db
+        .query(
+          "SELECT ts,session,operation,outcome,ms,bytes,executed,reused,dropped" +
+            [
+              "request_key",
+              "owner_key",
+              "revision_key",
+              "client",
+              "types_reset",
+            ]
+              .filter((k) => columns.includes(k))
+              .map((k) => "," + k)
+              .join("") +
+            " FROM events ORDER BY rowid",
+        )
+        .all();
+    if (mode === "duplicates") {
+      if (!keyed) throw Error("No request fingerprints in this database");
+      return db
+        .query(
+          "SELECT operation,request_key,count(*) calls,count(*)-1 repeated_requests,sum(executed) executed,sum(reused) reused FROM events WHERE request_key IS NOT NULL AND operation IN ('get_status','get_coverage') GROUP BY operation,request_key HAVING count(*)>1 ORDER BY calls DESC",
+        )
+        .all();
+    }
+    if (mode === "performance")
+      return db
+        .query(
+          "WITH ranked AS (SELECT operation,ms,row_number() OVER (PARTITION BY operation ORDER BY ms) r,count(*) OVER (PARTITION BY operation) n FROM events) SELECT operation,count(*) calls,min(ms) FILTER(WHERE r*2>=n) p50_ms,min(ms) FILTER(WHERE r*100>=95*n) p95_ms FROM ranked GROUP BY operation",
+        )
+        .all();
+    const group =
+      mode === "sessions" ? "session" : mode === "tools" ? "operation" : "";
+    return db
+      .query(
+        "SELECT " +
+          (group ? group + "," : "") +
+          aggregate +
+          " FROM events" +
+          (group ? " GROUP BY " + group : ""),
+      )
+      .all();
+  } finally {
+    db.close();
+  }
+}

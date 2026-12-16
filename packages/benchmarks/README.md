@@ -1,5 +1,90 @@
 # Guardian benchmark protocol
 
+## Field pilot: native CLI versus Guardian with Intent
+
+Start with the offline controls. They make no model requests.
+
+```sh
+bun run benchmark field plan --phase pilot --seed 42
+bun run benchmark field simulate --phase pilot --seed 42
+bun run benchmark field report --fixture cost-controls
+```
+
+Matrix 3 rotates four treatments across seven scenarios: 28 teams and 112 role assignments. A uses native commands. B uses the frozen Guardian baseline with passive delivery. C changes projection and discovery. D adds managed verification, reuse, finalization and matching guidance. Compare D with C as a combined change, not a scheduling measurement. Keep earlier manifests separate.
+
+Each team gets a disposable checkout, a tool cache and four roles: editor, reviewer, verifier and signoff.
+The simulation tests the runner and independent grader. Its scripted checks
+are not evidence of agent behavior. The grader runs outside agent time and
+does not contribute to duplicate counts.
+
+Use OpenCode 2.5.1 with an existing OpenAI OAuth connection. The harness
+does not accept API keys. It uses standalone sessions with disposable homes
+and configuration directories. Only B, C and D receive Guardian. The runner removes each owned session afterward.
+
+Use distinct absolute paths for the frozen baseline and candidate executables. Record their hashes before the run. Keep the configuration in ignored
+storage outside the fixture. Never put authentication material in it.
+
+```json
+{
+  "client": "opencode",
+  "runId": "pilot-42-v1",
+  "seed": 42,
+  "matrix": 3,
+  "guardian": "/absolute/path/to/baseline",
+  "candidate": "/absolute/path/to/candidate",
+  "sessionMs": 480000,
+  "roleMs": 115000,
+  "maxRoles": 112,
+  "quota": "34% used of Pro 10080min window",
+  "model": "gpt-6.3-astra",
+  "diagnostic": false
+}
+```
+
+Replace the example quota with the current reading. Verify the plan, account,
+model and available time before running the live diagnostic.
+
+```sh
+bun run benchmark field pilot --seed 42 --config "$PILOT_CONFIG"
+bun run benchmark field report --run pilot-42-v1
+```
+
+Inspect `bin/benchmarks/field/<runId>/pilot.md`. The first invocation stops
+after all four leaf teams. Check each role, delivery, ledger and independent grade.
+After review, resume the same manifest with this command:
+
+```sh
+GUARDIAN_CONTINUE_PILOT=pilot-42-v1 bun run benchmark field pilot --seed 42 --config "$PILOT_CONFIG"
+```
+
+The runner refuses further pairs when it cannot reconcile observations.
+It never schedules the full benchmark. Use a new run ID after changing the
+instrumentation. Keep earlier attempts for cost accounting.
+
+OpenCode reports tool content after truncation. Count each distinct result
+only when a subsequent model step starts. Count projected MCP content,
+not the entire underlying response. Exclude skill discovery and authored
+summaries. Compare the estimated o200k_base payload tokens separately from
+whole-session usage. The estimate does not include provider framing.
+Recalibrate with a long, numbered log and model-confirmed cutoff marker
+before changing client versions. For separate legacy Codex diagnostics, omit `matrix`, `candidate` and `client`,
+set `diagnostic` to true and `maxRoles` to eight, and supply a separate
+signed-in `CODEX_HOME` without personal instructions or skills.
+
+Role and wall-time limits do not guarantee a dollar limit.
+Subscription usage is not an API invoice. The API equivalent uses input,
+cache, and output usage for all roles, including retries. It does not price
+verification output separately or add reasoning twice.
+
+Count a suite load separately from a passing test process. A cached status
+is not a new check. Confirm matching revisions, inputs, and flags before
+comparing duplicate work. Unknown observations are not zeroes.
+
+Codex command logs can include text that never reached the model. Without
+a calibrated delivery record, withhold verification token counts and stop
+before expanding the pilot. Never publish a pilot as a benchmark. Review
+all seven valid pairs and the projected cost before any full run.
+
 ## Launch comparison
 
 Run `bun run build`, then `bun run benchmark launch`. Use `--smoke` for 50 suites and one measured edit only.
@@ -65,3 +150,27 @@ Each generated test module reports its path to a private loopback ledger. Phase 
 Times are cumulative from fixture instrumentation through signoff and independent grading. Owners count distinct responding owner IDs in the new checkout. Unsuccessful launch attempts and abandoned work before module evaluation are not observable. Do not infer zero from missing counters or claim productivity gains from this exercise.
 
 The CLI resource measurements sum direct-child CPU and report maximum individual RSS. Guardian samples the process tree. These different lower bounds do not establish comparative resource savings.
+
+## Workstream pilot
+
+Before changing Guardian, build the baseline with `bun run build --outdir ./bin/workstream-base`. Preserve its digest, configuration, adapter and instructions. Build the candidate with `bun run build` and the adapter with `bun run --cwd packages/opencode-guardian build`. Run from the repository root.
+
+Use a fresh private run ID and a reviewed pilot configuration. Run `bun run benchmark field pilot --seed 42 --config <config-path>`. Inspect the four leaf teams before continuing. Use `bun run benchmark field report --matrix <run-id>` for the decision report. Never replace timed-out teams with better attempts.
+
+Version 3 compares native commands (A), frozen Guardian (B), shorter results and discovery (C), and workstream checkpoints with external acceptance (D). Compare matched successes separately from all attempts. Missing usage remains unknown. Do not apply these labels to older runs.
+
+## Delivery evidence
+
+Record discovery, stream registration, event receipt and model input separately. Match the receipt ID to the next existing model step. Count a missing trace as unknown, not as zero work. The private OpenCode adapter tests context delivery. A server notification alone does not prove that the model received it.
+
+## Offline release qualification
+
+From the repository root, build Guardian with `bun run build`. Run each qualification separately:
+
+- `bun packages/benchmarks/field/host-qualification.ts`: requires local OpenCode v2.5.1. Check completion, interruption and usage against the loopback provider. This is manual release evidence, not a CI prerequisite.
+- `bun packages/benchmarks/field/equal-work.ts`: compare scripted arms on identical fixtures. Require accepted outcomes; compare timing only for equivalent work.
+- `bun packages/benchmarks/field/telemetry-qualification.ts`: alternate disabled and opt-in SQLite WAL sessions. Require fresh passing providers, stable owner identity, two recorded status calls and zero dropped events. Disabled sessions must not create the database.
+
+Pass the previous Guardian executable as the first argument to the telemetry qualification to compare builds. It runs six balanced orders per fixture with telemetry off, the previous writer enabled and the shared writer enabled. The reader waits for both tool responses to reach SQLite outside the client shutdown timer.
+
+Telemetry is local and opt-in per connection with `GUARDIAN_TELEMETRY=1`. The coverage fixture exercises affected status, not targeted coverage collection. Compare paired cold and warm client durations separately from setup and shutdown. SQLite operation durations use the server clock; do not add them to client latency. These runs qualify behavior, not model productivity or a full study.

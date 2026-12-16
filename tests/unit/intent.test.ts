@@ -45,9 +45,45 @@ test("explicit setup preserves project guidance and rejects conflicts", () => {
     const setup = () => skills(["setup"], dir);
     setup();
     const block = readFileSync(path, "utf8");
-    expect(block).toContain(
-      "guardian skills load @mwillbanks/bun-lsp-guardian#handoff",
+    expect(block).toContain("Reuse verified evidence");
+    expect(block).not.toContain("guardian skills list");
+    expect(block).toContain("host-managed verification");
+    for (const modified of [
+      block.trimEnd() + " custom",
+      block + block,
+      block.replace("once", "twice"),
+    ]) {
+      writeFileSync(path, modified);
+      expect(setup).toThrow("modified");
+      expect(readFileSync(path, "utf8")).toBe(modified);
+    }
+    const previous = [
+      "<!-- guardian-intent -->",
+      "## Guardian skills",
+      "",
+      "Reuse verified evidence for matching scope. After coherent edits call get_status with scope affected, all changed files and brief true. Return only the brief text. Do not reconfirm current matching evidence.",
+      "Request details only on failure. Never promote affected results to workspace results.",
+      "Unrelated workspace checks can remain pending. Load Guardian skills on demand.",
+    ].join("\n");
+    writeFileSync(path, previous.replaceAll("\n", "\r\n"));
+    setup();
+    setup();
+    expect(readFileSync(path, "utf8")).toBe(
+      block.trimEnd().replaceAll("\n", "\r\n"),
     );
+    const legacy = [
+      "<!-- guardian-intent -->",
+      "## Guardian skills",
+      "",
+      "Run `guardian skills list` to inspect the installed catalog.",
+      ...skills(["list"], dir)
+        .split("\n")
+        .map((id) => "- `guardian skills load " + id + "`"),
+    ].join("\n");
+    writeFileSync(path, "Before\n" + legacy + "\nAfter");
+    setup();
+    setup();
+    expect(readFileSync(path, "utf8")).toBe("Before\n" + block + "After");
     writeFileSync(path, "Original");
     setup();
     setup();

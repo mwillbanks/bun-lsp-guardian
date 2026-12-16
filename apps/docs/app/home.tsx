@@ -102,8 +102,9 @@ export function Home() {
               <span>Share the evidence.</span>
             </h1>
             <p>
-              Run affected Bun tests and share type and lint results across
-              agents for the same revision.
+              Guardian is an MCP server for coding agents. Run affected Bun
+              tests, TypeScript and Oxlint once. Let teammates reuse the result
+              while the inputs stay the same.
             </p>
             <div className="actions">
               <a href={sitePath("/setup/")}>
@@ -134,8 +135,40 @@ export function Home() {
             alt="The armored jackal routes a diagnostic from its shoulder to the editor."
           />
         </section>
+        <section className="relay" aria-labelledby="relay-title">
+          <h2 id="relay-title">Three agents. One verification owner.</h2>
+          <ol>
+            <li>
+              <strong>01 · Implement</strong>
+              <p>
+                Finish related edits. Ask for earlier feedback only when it
+                changes your next step.
+              </p>
+            </li>
+            <li>
+              <strong>02 · Review</strong>
+              <p>
+                Reuse the matching result instead of rerunning tests or reading
+                another log.
+              </p>
+            </li>
+            <li>
+              <strong>03 · Sign off</strong>
+              <p>
+                Check the integrated workspace. A change invalidates evidence
+                that depends on it.
+              </p>
+            </li>
+          </ol>
+          <p>
+            In six matched OpenCode pilot tasks, managed teams used{" "}
+            <b>31.8% less model input</b> and <b>14.7% less agent time</b> in
+            total. Two tasks took longer.{" "}
+            <a href={sitePath("/benchmarks/")}>Review the pilot and timeouts</a>
+          </p>
+        </section>
         <section className="comparison">
-          <h2>Less time checking a change</h2>
+          <h2>Warm checks on a single edit</h2>
           <p>
             {native.startupSuites.toLocaleString("en-US")} suites · Median warm
             edit · Lower is better

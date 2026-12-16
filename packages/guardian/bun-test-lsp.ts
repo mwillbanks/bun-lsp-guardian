@@ -82,7 +82,15 @@ export async function serveLsp(
       } else
         void verify({ kind: "status" }).catch((error) => console.error(error));
     },
-    (file) => coordinator.invalidate(file),
+    (file) => {
+      if (!coordinator.invalidate(file)) return false;
+      if (bridged)
+        send({
+          method: "guardian/invalidated",
+          params: { file, affectedFiles: coordinator.affectedFiles(file) },
+        });
+      return true;
+    },
   );
 
   const session = crypto.randomUUID();

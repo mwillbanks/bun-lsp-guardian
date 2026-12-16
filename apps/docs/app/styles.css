@@ -186,6 +186,42 @@
   max-width: none;
   margin-left: -8%;
 }
+.relay {
+  padding: 2em 0;
+  border-top: 1px solid var(--line);
+}
+.relay h2 {
+  font-weight: 800;
+  font-size: clamp(1.45rem, 3vw, 2rem);
+  letter-spacing: -0.025em;
+}
+.relay ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1.8rem;
+  margin: 1.5rem 0;
+  list-style: none;
+  padding: 0;
+}
+.relay li {
+  padding-inline-start: 1rem;
+  border-inline-start: 2px solid var(--color-fd-primary);
+}
+.relay strong,
+.relay a {
+  color: var(--color-fd-primary);
+}
+.relay a {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+.relay b {
+  color: var(--color-fd-foreground);
+}
+.landing .relay p {
+  font-size: 1rem;
+  line-height: 1.6;
+}
 .comparison {
   border-block: 1px solid var(--line);
   display: grid;

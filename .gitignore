@@ -24,3 +24,4 @@ coverage/
 /packages/benchmarks/*-profile*.json
 /packages/benchmarks/results/
 /packages/benchmarks/raw/
+/packages/guardian/adapter/

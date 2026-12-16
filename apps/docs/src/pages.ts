@@ -3,7 +3,7 @@ export const site = {
   url: "https://mwillbanks.github.io/bun-lsp-guardian/",
   repository: "https://github.com/mwillbanks/bun-lsp-guardian",
   description:
-    "Select affected Bun tests and share TypeScript and Oxlint results across agents for the same revision.",
+    "Bun LSP Guardian is a local MCP server that shares affected Bun tests, TypeScript checks and Oxlint results across coding agents.",
 } as const;
 export const pages = Object.entries({
   index: "Bun LSP Guardian",
@@ -20,7 +20,10 @@ export const pages = Object.entries({
 }).map(([name, title]) => ({
   slug: name === "index" ? "" : name,
   file: name + ".md",
-  title: name === "index" ? title : title + " · " + site.name,
+  title:
+    name === "index"
+      ? "Bun LSP Guardian · Shared verification for coding agents"
+      : title + " · " + site.name,
 }));
 export function normalizeBase(value: string): string {
   if (!/^\/(?:[a-zA-Z0-9_-]+\/)*$/.test(value)) {
