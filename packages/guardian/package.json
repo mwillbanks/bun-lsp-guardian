@@ -1,6 +1,6 @@
 {
   "name": "@mwillbanks/bun-lsp-guardian",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Run affected Bun tests, TypeScript and Oxlint once per revision and share verification evidence across coding agents with MCP.",
   "type": "module",
   "license": "MIT",

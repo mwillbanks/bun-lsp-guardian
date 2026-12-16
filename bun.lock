@@ -45,7 +45,7 @@
     },
     "packages/guardian": {
       "name": "@mwillbanks/bun-lsp-guardian",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "bin": {
         "guardian": "./mcp-lsp-bridge.ts",
         "guardian-accept": "./adapter/accept.js",
