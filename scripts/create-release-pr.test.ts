@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { authoredNotes, stampUnreleased } from "./create-release-pr";
+import {
+  authoredNotes,
+  formatManifest,
+  stampUnreleased,
+} from "./create-release-pr";
+
+test("format release-please compact output before submitting a candidate", () => {
+  const input = '{"packages/guardian":"0.2.0"}';
+  expect(formatManifest(input)).toBe('{ "packages/guardian": "0.2.0" }\n');
+});
 
 const source = [
   "# Changelog",

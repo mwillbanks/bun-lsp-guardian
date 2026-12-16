@@ -80,6 +80,20 @@ export async function generateLock(version: string): Promise<string> {
   }
 }
 
+export function formatManifest(content: string) {
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      "fmt",
+      "--no-script",
+      "--stdin-filepath=.release-please-manifest.json",
+    ],
+    { stdin: Buffer.from(content) },
+  );
+  if (!result.success) throw Error(result.stderr.toString());
+  return result.stdout.toString();
+}
+
 export function guardianReleaseNotes(date: string): PluginBuilder {
   return ({ github, targetBranch, repositoryConfig, logger }) =>
     new (class extends ManifestPlugin {
@@ -87,6 +101,15 @@ export function guardianReleaseNotes(date: string): PluginBuilder {
         for (const { path, pullRequest } of candidates) {
           if (path !== packagePath || !pullRequest.version) continue;
 
+          const manifest = pullRequest.updates.find(
+            (update) => update.path === ".release-please-manifest.json",
+          );
+          if (!manifest) throw Error("Missing release manifest update");
+          const original = manifest.updater;
+          manifest.updater = {
+            updateContent: (content, log) =>
+              formatManifest(original.updateContent(content, log)),
+          };
           const version = pullRequest.version.toString();
           const updates = [];
           let notes = "";
