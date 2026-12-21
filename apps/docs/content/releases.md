@@ -7,6 +7,7 @@ description: Check distribution status before installing Guardian.
 
 ## [Unreleased]
 
+- See test failures alongside runner errors and recover verification after a worker exits.
 - Discover skills without resource template errors and reconnect after interrupted requests.
 - See which targets Guardian skipped and which checks remain before workspace verification.
 - Run Bun’s built-in linter without invoking project scripts. Diagnose missing tools with `guardian doctor`.

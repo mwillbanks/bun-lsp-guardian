@@ -416,6 +416,16 @@ test("serial batches preserve native identities, preload and coverage", async ()
         join(nested, file),
         'import { test } from "bun:test"; test("selected", () => {});',
       );
+    const refused = await runTests(nested, files, true, signal, {
+      admittedRuntime: "previous-runtime",
+    });
+    expect(refused.status).toBe("ERROR");
+    expect(refused.runtimeChanged).toBe(true);
+    expect(refused.reason).toContain("runtime changed");
+    expect(refused.metrics).toHaveLength(0);
+    expect(refused.outcomes.size).toBe(0);
+    expect(refused.report).toBeUndefined();
+    expect(refused.identities).toBeUndefined();
     const shortRun = await runTests(nested, files, false, signal);
     expect(shortRun.status).toBe("PASS");
     expect(shortRun.metrics![0].argvBytes).toBe(

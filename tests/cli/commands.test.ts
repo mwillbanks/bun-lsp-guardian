@@ -516,6 +516,10 @@ test("setup previews profiles, skips conflicts and supports unattended discovery
   expect(preview).toContain("Manual 1");
   expect(preview).toContain("ghcr.io/mwillbanks/bun-lsp-guardian:" + version);
   expect(installer(c, [], () => undefined)).toContain("Cancelled");
+  const empty = installer(c, [], () => [], profiles, undefined, catalog);
+  expect(empty).toContain("Installed 0");
+  expect(empty).toContain("Skipped 3   Manual 1   Docker profiles 0");
+  expect(empty).not.toContain("Restart");
   expect(installer(c, [], (items) => items)).toContain("Restart");
   expect(
     installer(
@@ -696,6 +700,20 @@ test("profile operations scope mounts, refuse conflicts and remove only the matc
   expect(dockerProfile(c, ["setup", ...defaults], run).image).toBe(
     "ghcr.io/mwillbanks/bun-lsp-guardian:" + version,
   );
+  const catalog = listClients(c)
+    .filter((item) => item.id === "docker")
+    .map((item) => ({ ...item, detected: true }));
+  const summary = installer(
+    c,
+    [],
+    (items) => items,
+    () => ["preview"],
+    (ctx, selected) => dockerProfile(ctx, selected, run),
+    catalog,
+  );
+  expect(summary).toContain("Docker preview · matched");
+  expect(summary).toContain("Installed 0   Already current 1");
+  expect(summary).not.toContain("Restart");
   expect(dockerProfile(c, ["remove", ...defaults], run).changed).toBe(true);
   dockerProfile(c, ["setup", ...args], run);
   expect(server).toMatchObject({ volumes: [c.root + ":/workspace:ro"] });

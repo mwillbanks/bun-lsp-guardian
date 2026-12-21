@@ -1,4 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import { PassThrough } from "node:stream";
+import {
+  reportTransportError,
+  writeChunk,
+} from "../../packages/guardian/src/transport";
 import { join } from "node:path";
 import {
   createTasks,
@@ -138,6 +143,27 @@ test("an asynchronous LSP output failure releases the reader without a second er
     });
     expect(input.locked).toBe(false);
     expect(writes).toBe(1);
+  }
+});
+
+test("closed writes reject and only unexpected transport errors reach stderr", async () => {
+  const output = new PassThrough();
+  output.destroy();
+  await expect(writeChunk(output, "reply")).rejects.toMatchObject({
+    code: "EPIPE",
+  });
+  const diagnostics: unknown[] = [];
+  const log = spyOn(console, "error").mockImplementation((error) => {
+    diagnostics.push(error);
+  });
+  try {
+    for (const code of ["EPIPE", "ECONNRESET", "ERR_STREAM_DESTROYED"])
+      reportTransportError(Object.assign(Error("disconnected"), { code }));
+    const failure = Object.assign(Error("write failed"), { code: "EIO" });
+    reportTransportError(failure);
+    expect(diagnostics).toEqual([failure]);
+  } finally {
+    log.mockRestore();
   }
 });
 
