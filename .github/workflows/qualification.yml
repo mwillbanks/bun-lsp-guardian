@@ -76,6 +76,7 @@ jobs:
           directory: coverage
           fail_ci_if_error: true
   qualify:
+    name: qualify (${{ matrix.os }}, ${{ matrix.target }})
     needs: reference
     strategy:
       fail-fast: false
