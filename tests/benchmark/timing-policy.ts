@@ -6,16 +6,11 @@ import { dirname, join, normalize, resolve } from "node:path";
 const suite = /(?:^|[./_-])(?:test|spec)\.[cm]?[jt]sx?$/;
 const processLane = /(?:^|\/)(?:e2e|integration)\//;
 
-// Suites and test-owned folders or filename suffixes are policy inputs.
-// A production subsystem named src/test is not a test helper directory.
-function unitInput(path: string) {
+// Include unnamed helpers. Only suites are roots; runtime modules are not tests.
+function candidate(path: string) {
   return (
     !/(^|\/)(node_modules|dist|build|scripts|coverage)\//.test(path) &&
-    !processLane.test(path) &&
-    (suite.test(path) ||
-      /(?:^|\/)(?:tests|__tests__|test-utils|test-support|testing|support|fixtures?|helpers?)(?:\/|\.)|[.-](?:test-utils|test-support|test-helpers?|helpers?|fixture|mock)\./.test(
-        path,
-      ))
+    !processLane.test(path)
   );
 }
 
@@ -26,7 +21,7 @@ function unitFiles() {
     ).scanSync("."),
   ]
     .map((path) => path.replaceAll("\\", "/"))
-    .filter(unitInput);
+    .filter(candidate);
 }
 
 function unitSuites(paths: string[]) {
@@ -37,11 +32,7 @@ export async function violations(
   files?: string[],
   virtual?: Record<string, string>,
 ) {
-  const paths = virtual
-    ? Object.keys(virtual).filter(
-        (path) => !path.includes("/") || unitInput(path),
-      )
-    : unitFiles();
+  const paths = virtual ? Object.keys(virtual).filter(candidate) : unitFiles();
   const sources = new Map<string, ts.SourceFile>();
   const api = new API({ cwd: process.cwd() });
   try {
@@ -71,7 +62,63 @@ export async function violations(
     await api.close();
   }
 }
+function resolveModule(base: string, sources: Map<string, ts.SourceFile>) {
+  const target = base.replace(/\.([cm]?)js(x?)$/, ".$1ts$2");
+  for (const ext of [
+    "",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mts",
+    ".cts",
+    ".mjs",
+    ".cjs",
+  ]) {
+    for (const candidate of [target + ext, base + ext, base + "/index" + ext]) {
+      const key = normalize(candidate);
+      if (sources.has(key)) return key;
+    }
+  }
+}
+
+// Follow runtime entrypoints so colocated test-only modules stay in scope.
+function excludeRuntime(sources: Map<string, ts.SourceFile>) {
+  function exclude(path: string) {
+    const file = sources.get(path);
+    if (!file || suite.test(path)) return;
+    sources.delete(path);
+    function visit(node: ts.Node) {
+      const spec =
+        ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+          ? node.moduleSpecifier
+          : ts.isCallExpression(node) &&
+              node.expression.kind === ts.SyntaxKind.ImportKeyword
+            ? node.arguments[0]
+            : undefined;
+      if (spec && ts.isStringLiteral(spec) && spec.text.startsWith(".")) {
+        const target = resolveModule(join(dirname(path), spec.text), sources);
+        if (target) exclude(target);
+      }
+      node.forEachChild(visit);
+    }
+    visit(file);
+  }
+  for (const entry of [
+    "packages/benchmarks/run.ts",
+    "packages/benchmarks/measure.ts",
+    "packages/guardian/mcp-lsp-bridge.ts",
+    "packages/guardian/bun-test-lsp.ts",
+    "packages/opencode-guardian/src/index.ts",
+    "packages/opencode-guardian/src/accept.ts",
+    "packages/opencode-guardian/src/broker.ts",
+    "packages/opencode-guardian/src/session.ts",
+  ])
+    exclude(normalize(entry));
+}
+
 function inspect(files: string[], sources: Map<string, ts.SourceFile>) {
+  excludeRuntime(sources);
   const errors: string[] = [];
   type ExportValue = string | ((seen: Set<string>) => string | undefined);
   const modules = new Map<string, Map<string, ExportValue>>();
@@ -125,29 +172,10 @@ function inspect(files: string[], sources: Map<string, ts.SourceFile>) {
         report(node, "real process fixture");
         return "local";
       }
-      const target = base.replace(/\.([cm]?)js(x?)$/, ".$1ts$2");
-      for (const ext of [
-        "",
-        ".ts",
-        ".tsx",
-        ".js",
-        ".jsx",
-        ".mts",
-        ".cts",
-        ".mjs",
-        ".cjs",
-      ]) {
-        for (const candidate of [
-          target + ext,
-          base + ext,
-          base + "/index" + ext,
-        ]) {
-          const key = normalize(candidate);
-          if (sources.has(key)) {
-            scan(key);
-            return key;
-          }
-        }
+      const key = resolveModule(base, sources);
+      if (key) {
+        scan(key);
+        return key;
       }
       return "local";
     }
@@ -287,12 +315,18 @@ function inspect(files: string[], sources: Map<string, ts.SourceFile>) {
           node.name,
           node.initializer ? identity(node.initializer) : "local",
         );
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isIdentifier(node.left)
+      )
+        names.set(node.left.text, identity(node.right));
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         const name = identity(node.expression)
           .replace(/\.(call|apply)$/, "")
           .replace(/^(globalThis|global|perf_hooks)\./, "");
         if (
-          /^(?:(?:timers\.)?(?:setTimeout|setInterval|setImmediate)|Date\.now|performance\.now|Bun\.(?:sleep|sleepSync|nanoseconds)|process\.hrtime(?:\.bigint)?)$/.test(
+          /^(?:(?:timers\.(?:promises\.)?)?(?:setTimeout|setInterval|setImmediate)|timers\.(?:promises\.)?scheduler\.wait|Date\.now|performance\.now|Bun\.(?:sleep|sleepSync|nanoseconds)|process\.hrtime(?:\.bigint)?)$/.test(
             name,
           ) ||
           (name === "Date" &&

@@ -24,6 +24,7 @@ test("reject timer aliases, indirect imports and wall clocks", async () => {
       "valid.ts",
       "apps/demo/tests/reversed.test.ts",
       "packages/demo/clock.test.ts",
+      "packages/guardian/src/clock.test.ts",
     ],
     {
       ...inputs,
@@ -45,16 +46,40 @@ test("reject timer aliases, indirect imports and wall clocks", async () => {
 function local(pause: () => void) { pause(); }
 import {later as pause} from "./barrel";
 import "../../../packages/demo/support/clock";
-import "../../../packages/demo/src/test/runner";`,
+import "../../../packages/guardian/src/test/runner";`,
       "packages/demo/support/clock.ts": "Date.now();",
-      "packages/demo/src/test/runner.ts": "Date.now();",
+      "packages/guardian/mcp-lsp-bridge.ts": 'import "./src/test/runner";',
+      "packages/guardian/src/test/runner.ts": "Date.now();",
+      "packages/guardian/src/clock.test.ts":
+        'import {pause} from "./barrel"; pause();',
+      "packages/guardian/src/barrel.ts":
+        'export {setTimeout as pause} from "node:timers";',
       "packages/demo/clock.test.ts": `import * as time from "./helpers";
 const {later} = time;
 later(1);
 later.call(null, 1);
 later.apply(null, [1]);
 time.deferred();
-time.destructured();`,
+time.destructured();
+import {later as pause} from "./barrel";
+pause();
+import {clock} from "./clock-fixture-utils";
+clock();
+import * as timers from "node:timers";
+timers.promises.setTimeout(1);
+import {scheduler} from "node:timers/promises";
+scheduler.wait(1);
+let wait; wait = setTimeout.bind(globalThis); wait(1);
+wait = () => {}; wait();
+import "../benchmarks/shared";`,
+      "packages/benchmarks/run.ts": 'await import("./shared");',
+      "packages/benchmarks/shared.ts": "Date.now();",
+      "packages/demo/barrel.ts":
+        'export {setTimeout as later} from "node:timers";',
+      "packages/demo/clock-fixture-utils.ts":
+        'export {clock} from "./internal/current";',
+      "packages/demo/internal/current.ts":
+        "export const clock = () => Date.now();",
       "packages/demo/helpers.ts": `export * from "../../apps/demo/tests/barrel";
 export {future as deferred, timeout as destructured} from "../../apps/demo/tests/barrel";`,
       "apps/demo/tests/barrel.ts": `export * from "../../../packages/demo/helpers";
@@ -78,6 +103,13 @@ export const {setTimeout: timeout} = await import("node:timers/promises");`,
     "packages/demo/clock.test.ts:5 timers.setTimeout",
     "packages/demo/clock.test.ts:6 setTimeout",
     "packages/demo/clock.test.ts:7 timers.setTimeout",
+    "packages/demo/clock.test.ts:9 timers.setTimeout",
+    "packages/demo/clock.test.ts:13 timers.promises.setTimeout",
+    "packages/demo/clock.test.ts:15 timers.scheduler.wait",
+    "packages/demo/clock.test.ts:16 setTimeout",
+  ]);
+  expect(issues("packages/demo/internal/current.ts")).toEqual([
+    "packages/demo/internal/current.ts:1 Date.now",
   ]);
   expect(issues("apps/demo/tests/barrel.ts")).toEqual([]);
   expect(issues("apps/demo/tests/reversed.test.ts")).toEqual([
@@ -86,5 +118,9 @@ export const {setTimeout: timeout} = await import("node:timers/promises");`,
   expect(issues("packages/demo/support/clock.ts")).toEqual([
     "packages/demo/support/clock.ts:1 Date.now",
   ]);
-  expect(issues("packages/demo/src/test/runner.ts")).toEqual([]);
+  expect(issues("packages/guardian/src/test/runner.ts")).toEqual([]);
+  expect(issues("packages/guardian/src/clock.test.ts")).toEqual([
+    "packages/guardian/src/clock.test.ts:1 timers.setTimeout",
+  ]);
+  expect(issues("packages/benchmarks/shared.ts")).toEqual([]);
 });
