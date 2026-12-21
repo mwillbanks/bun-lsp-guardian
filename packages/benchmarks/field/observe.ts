@@ -141,6 +141,12 @@ child.exited.then(code=>process.exit(code));
       providersReused,
       pending,
     } = result;
+    const effectiveScope =
+      result.scope === "workspace" ||
+      result.scope === "affected" ||
+      result.scope === "targeted"
+        ? result.scope
+        : scope;
     const base: Execution = {
       session,
       role,
@@ -158,7 +164,9 @@ child.exited.then(code=>process.exit(code));
       inputs: JSON.stringify([ownerId, revision, generation, result.status]),
       flags: "",
       pending:
-        scope === "workspace" ? Boolean(pending) : Boolean(result.scopePending),
+        effectiveScope === "workspace"
+          ? Boolean(pending)
+          : Boolean(result.scopePending),
       freshnessReason,
       outcome:
         result.status === "PASS"

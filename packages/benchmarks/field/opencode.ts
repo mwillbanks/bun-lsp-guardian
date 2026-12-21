@@ -20,6 +20,7 @@ import {
   type Delivery,
   type Receipt,
 } from "./delivery";
+import { evidenceScope } from "./cohorts";
 import { isRecord, readUsage } from "./usage";
 
 type Task = Parameters<Driver["turn"]>[0];
@@ -309,9 +310,7 @@ export function openCodeStream({
         observer.status(
           role,
           id,
-          typeof statusInput.scope === "string"
-            ? statusInput.scope
-            : "workspace",
+          evidenceScope("get_status", statusInput.scope, statusInput.files),
           result,
           revision,
         );

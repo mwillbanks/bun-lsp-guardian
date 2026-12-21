@@ -3,7 +3,7 @@ import { appendFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { isRecord } from "./usage";
-import { requestScopeHash } from "./cohorts";
+import { evidenceScope, requestScopeHash } from "./cohorts";
 
 const [guardian, log] = process.argv.slice(2);
 if (!guardian || !log) throw Error("Expected Guardian executable and log");
@@ -39,6 +39,7 @@ function summary(reply: unknown) {
     "verifiedGeneration",
     "providersReused",
     "pending",
+    "scope",
     "scopePending",
     "status",
     "workspaceStatus",
@@ -134,19 +135,15 @@ process.stdin
         )
       )
         return;
-      const args = params.arguments;
+      const { scope, files } = isRecord(params.arguments)
+        ? params.arguments
+        : {};
+      const tool = String(params.name);
       requests.set(id, {
-        scope:
-          isRecord(args) && typeof args.scope === "string"
-            ? args.scope
-            : "workspace",
+        scope: evidenceScope(tool, scope, files),
         revision: meter.snapshot(),
         started: performance.timeOrigin + performance.now(),
-        scopeHash: requestScopeHash(
-          String(params.name),
-          isRecord(args) ? args.scope : undefined,
-          isRecord(args) ? args.files : undefined,
-        ),
+        scopeHash: requestScopeHash(tool, scope, files),
       });
     }),
   )

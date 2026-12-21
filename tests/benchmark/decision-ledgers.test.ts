@@ -595,7 +595,7 @@ test("the matrix canary rejects changed or missing adapter bundles before contin
   expect(readFileSync(manifest, "utf8")).toBe(original);
 });
 
-test("the full study rejects changed or missing staged bundles before launching another team", async () => {
+test("the full study validates retained rows and staged bundles before launching another team", async () => {
   using host = offline();
   using log = spyOn(console, "log").mockImplementation(() => {});
   const runId = "full-" + crypto.randomUUID();
@@ -617,13 +617,38 @@ test("the full study rejects changed or missing staged bundles before launching 
   const original = readFileSync(manifest, "utf8");
   unlinkSync(join(directory, "full-assertion-42-1-A.json"));
   unlinkSync(join(directory, "full-assertion-42-1-A.started"));
+  const retained = join(directory, "full-assertion-42-1-D.json");
+  const row = JSON.parse(readFileSync(retained, "utf8"));
+  for (const change of [
+    { id: "other" },
+    { label: "A" },
+    { arm: "cli" },
+    { pair: { ...row.pair, seed: 0 } },
+    { reconciled: false },
+  ]) {
+    write(retained, { ...row, ...change });
+    await expect(resume()).rejects.toThrow();
+    expect(host.run).toHaveBeenCalledTimes(2);
+    expect(readdirSync(directory)).not.toContain(
+      "full-assertion-42-1-A.started",
+    );
+  }
+  write(retained, row);
+
+  host.run.mockImplementationOnce(async (spec) =>
+    interrupt(attempt(spec), "isolation"),
+  );
+  const rejected = () => study(runId + "-isolated", quota);
+  await expect(rejected()).rejects.toThrow("Unattributed session");
+  await expect(rejected()).rejects.toThrow("Unattributed session");
+  expect(host.run).toHaveBeenCalledTimes(3);
   writeFileSync(bundle, "export default 'changed';");
   await expect(resume()).rejects.toThrow("use a new run ID");
   unlinkSync(bundle);
   await expect(resume()).rejects.toThrow(
     "restore the staged full-study plugin",
   );
-  expect(host.run).toHaveBeenCalledTimes(2);
+  expect(host.run).toHaveBeenCalledTimes(3);
   expect(readFileSync(manifest, "utf8")).toBe(original);
 });
 

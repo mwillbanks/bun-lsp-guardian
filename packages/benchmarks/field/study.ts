@@ -7,8 +7,8 @@ import { summarizeAttempt } from "./validate";
 import { summarizeTeam } from "./cohorts";
 import { withFinalization } from "./broker";
 import { createOpenCodeDriver } from "./opencode";
-import { attributable, timedOut } from "./matrix";
-import { missingResult } from "./study-report";
+import { attributable } from "./matrix";
+import { requireStudyRow } from "./study-report";
 import {
   adapterDigest,
   fullStudyRoot,
@@ -61,34 +61,40 @@ export async function study(runId: string, quota: string) {
   const manifestPath = join(dir, "manifest.json");
   if (existsSync(manifestPath)) requireStudyIdentity(manifestPath, [manifest]);
   else save("manifest.json", manifest);
-  for (const pair of pairs)
-    for (const arm of pair.order) {
+  // Validate all retained evidence before filling any gaps in the schedule.
+  const pending = pairs.flatMap((pair) =>
+    pair.order.flatMap((arm) => {
       const label = arm === "cli" ? ("A" as const) : ("D" as const);
       const id = pair.key + "-" + label;
-      if (existsSync(join(dir, id + ".json"))) continue;
-      save(id + ".started", { id });
-      const driver = createOpenCodeDriver({
-        guardian,
-        plugin,
-        mode: label === "A" ? "observe" : "managed",
-      });
-      const a = await runSession(
-        { ...config, pair, id, arm },
-        label === "A" ? driver : withFinalization(driver, guardian),
-      );
-      const row = { label, ...summarizeAttempt(a), metrics: summarizeTeam(a) };
-      save(id + ".json", row);
-      console.log(
-        JSON.stringify([
-          id,
-          row.grade,
-          Math.round(a.agentMs),
-          a.roles.map((r) => r.reason ?? "ok"),
-          attributable(row),
-        ]),
-      );
-      if (!attributable(row) && !timedOut(row) && !missingResult(row))
-        throw Error("Unattributed session: " + id);
-    }
+      const path = join(dir, id + ".json");
+      if (!existsSync(path)) return [{ pair, arm, label, id }];
+      requireStudyRow(JSON.parse(readFileSync(path, "utf8")), pair, label);
+      return [];
+    }),
+  );
+  for (const { pair, arm, label, id } of pending) {
+    save(id + ".started", { id });
+    const driver = createOpenCodeDriver({
+      guardian,
+      plugin,
+      mode: label === "A" ? "observe" : "managed",
+    });
+    const a = await runSession(
+      { ...config, pair, id, arm },
+      label === "A" ? driver : withFinalization(driver, guardian),
+    );
+    const row = { label, ...summarizeAttempt(a), metrics: summarizeTeam(a) };
+    save(id + ".json", row);
+    console.log(
+      JSON.stringify([
+        id,
+        row.grade,
+        Math.round(a.agentMs),
+        a.roles.map((r) => r.reason ?? "ok"),
+        attributable(row),
+      ]),
+    );
+    requireStudyRow(row, pair, label);
+  }
 }
 if (import.meta.main) await study(process.argv[2] ?? "", process.argv[3] ?? "");

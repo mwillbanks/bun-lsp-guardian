@@ -8,7 +8,7 @@ import { createEffectiveInventory } from "../../guardian/src/workspace/graph";
 import { delta } from "../../opencode-guardian/src/delivery";
 import { execute, type Driver } from "./actors";
 import { isRecord } from "./usage";
-import { requestScopeHash } from "./cohorts";
+import { evidenceScope, requestScopeHash } from "./cohorts";
 
 const name = "guardian.evidence.changed";
 const roles = ["editor", "reviewer", "verifier", "signoff"];
@@ -289,7 +289,7 @@ export function withFinalization(
           finished,
           evidence,
         }) => {
-          const scope = name === "get_coverage" ? "targeted" : "affected";
+          const scope = evidenceScope(name, args.scope, args.files);
           observer.status(
             role,
             "host-" + role + "-" + scope,

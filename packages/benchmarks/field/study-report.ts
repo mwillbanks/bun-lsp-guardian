@@ -38,6 +38,19 @@ export function missingResult(row: Row) {
   );
 }
 
+export function requireStudyRow(row: Row, pair: Pair, label: "A" | "D") {
+  const id = pair.key + "-" + label;
+  assert.deepEqual(row.pair, pair);
+  if (
+    row.label !== label ||
+    row.id !== id ||
+    row.arm !== (label === "A" ? "cli" : "guardian")
+  )
+    throw Error("Unexpected observation: " + id);
+  if (!attributable(row) && !timedOut(row) && !missingResult(row))
+    throw Error("Unattributed session: " + id);
+}
+
 export function compareSamples(samples: [number, number][]) {
   const totals = samples.reduce(
     ([a, d], [x, y]) => [a + x, d + y] as [number, number],
@@ -114,18 +127,12 @@ export function studyReport(id: string, root = fullStudyRoot()) {
   }[] = [];
   for (const pair of pairs) {
     const team: Row[] = [];
-    for (const label of ["A", "D"]) {
+    for (const label of ["A", "D"] as const) {
       const key = pair.key + "-" + label;
       assert(/^full-[a-z]+-42-\d+-[AD]$/.test(key));
       if (!existsSync(join(dir, key + ".json"))) continue;
       const row: Row = read(key);
-      assert.deepEqual(row.pair, pair);
-      assert(
-        row.label === label &&
-          row.id === key &&
-          row.arm === (label === "A" ? "cli" : "guardian"),
-      );
-      assert(attributable(row) || timedOut(row) || missingResult(row));
+      requireStudyRow(row, pair, label);
       rows.push(row);
       if (row.grade === "pass") {
         assert(

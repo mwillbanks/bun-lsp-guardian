@@ -28,6 +28,10 @@ import {
   simulate,
   type Attempt,
 } from "../../packages/benchmarks/field/session";
+import {
+  evidenceScope,
+  requestScopeHash,
+} from "../../packages/benchmarks/field/cohorts";
 import { setupObserver } from "../../packages/benchmarks/field/observe";
 import { sources } from "../../packages/benchmarks/field/scenarios";
 
@@ -287,6 +291,43 @@ test("observer correlates process loads at each byte boundary and counts reused 
     const observer = setupObserver(fixture, pair.key);
     const snapshot = observer.snapshot();
     const loads = join(fixture.root, "node_modules", ".field-loads");
+    const files = ["a.ts"];
+    for (const [tool, expected] of [
+      ["get_status", "affected"],
+      ["get_coverage", "targeted"],
+      ["force_run", "targeted"],
+    ] as const) {
+      const scope = evidenceScope(tool, undefined, files);
+      expect(scope).toBe(expected);
+      expect(evidenceScope(tool, undefined, [])).toBe("workspace");
+      expect(evidenceScope(tool, "workspace", files)).toBe("workspace");
+      const scopeHash = requestScopeHash(tool, undefined, files);
+      expect(scopeHash).not.toBe(requestScopeHash(tool, scope, files));
+      for (const [index, pending] of [
+        false,
+        false,
+        true,
+        false,
+        false,
+      ].entries()) {
+        observer.status(
+          "editor",
+          tool + index,
+          scope,
+          {
+            status: "PASS",
+            pending: true,
+            scopePending: pending,
+            scope: index === 4 ? "workspace" : undefined,
+            scopeHash,
+            started: index,
+            finished: index + 1,
+          },
+          snapshot,
+        );
+      }
+    }
+    expect(observer.collect().avoidableStatus).toBe(3);
     const first = '[101,"a.test.ts"]\n';
     appendFileSync(loads, first + '[102,"b.test.ts"]\n');
     const evidence = {

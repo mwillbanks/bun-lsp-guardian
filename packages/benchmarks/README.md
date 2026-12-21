@@ -160,6 +160,8 @@ Use a fresh private run ID and a reviewed pilot configuration. Run `bun run benc
 
 The canary and its continuation require the same built OpenCode adapter. A source-only matrix manifest cannot resume. Keep the earlier evidence and use a new private run ID after changing the adapter.
 
+Full studies check every saved team against the schedule before launching another team. A mismatched or unattributed row stops the run. Retain the evidence. Recognized timeouts and missing results remain incomplete and do not enter paired comparisons.
+
 Version 3 compares native commands (A), frozen Guardian (B), shorter results and discovery (C), and workstream checkpoints with external acceptance (D). Compare matched successes separately from all attempts. Missing usage remains unknown. Do not apply these labels to older runs.
 
 ## Delivery evidence

@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import type { Role } from "../team-score";
 import type { Arm, Fixture, Scenario } from "./contract";
 import { observeCodex, type Receipt } from "./delivery";
+import { evidenceScope } from "./cohorts";
 import { isRecord, type Usage } from "./usage";
 import type { setupObserver } from "./observe";
 
@@ -262,7 +263,11 @@ export function createCodexDriver({
               observer.status(
                 role,
                 item.id,
-                item.arguments?.scope ?? "workspace",
+                evidenceScope(
+                  item.tool,
+                  item.arguments?.scope,
+                  item.arguments?.files,
+                ),
                 value,
                 starts.get(item.id) ?? "",
               );

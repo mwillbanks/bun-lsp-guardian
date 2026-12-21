@@ -2,6 +2,15 @@ import type { Attempt } from "./session";
 import { createHash } from "node:crypto";
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
+export function evidenceScope(tool: string, scope: unknown, files: unknown) {
+  if (typeof scope === "string") return scope;
+  if (!Array.isArray(files) || !files.length) return "workspace";
+  if (tool === "get_status") return "affected";
+  return tool === "get_coverage" || tool === "force_run"
+    ? "targeted"
+    : "workspace";
+}
+
 export function requestScopeHash(tool: string, scope: unknown, files: unknown) {
   return digest(
     JSON.stringify([
