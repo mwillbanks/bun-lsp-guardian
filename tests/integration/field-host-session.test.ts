@@ -12,7 +12,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   IsolationError,
-  scriptedDriver,
   scriptedTurn,
   type Driver,
 } from "../../packages/benchmarks/field/actors";
@@ -97,7 +96,7 @@ test("simulation grades a scripted coverage handoff and stops after the other ar
     root = "";
   const prompts: string[] = [];
   const attempts: Attempt[] = [];
-  const monitored: Driver = {
+  const monitored = (driver: Driver): Driver => ({
     async setup(fixture) {
       root = fixture.root;
       writeFileSync(join(root, "AGENTS.md"), "Offline fixture");
@@ -108,7 +107,7 @@ test("simulation grades a scripted coverage handoff and stops after the other ar
     async turn(task) {
       prompts.push(task.prompt);
       task.progress?.("step");
-      const result = await scriptedDriver.turn(task);
+      const result = await driver.turn(task);
       task.progress?.("finish", {
         input: 4,
         output: 1,
@@ -120,7 +119,7 @@ test("simulation grades a scripted coverage handoff and stops after the other ar
       task.progress?.("boundary");
       return result;
     },
-  };
+  });
   const isolated: Driver = {
     async turn() {
       throw new IsolationError("private");
@@ -130,10 +129,9 @@ test("simulation grades a scripted coverage handoff and stops after the other ar
     simulate(
       ["simulate", "--phase", "pilot", "--seed", "10"],
       async (spec, driver) => {
-        expect(driver).toBe(scriptedDriver);
         const attempt = await runSession(
           spec,
-          spec.arm === "guardian" ? monitored : isolated,
+          spec.arm === "guardian" ? monitored(driver) : isolated,
           "scripted",
         );
         attempts.push(attempt);

@@ -597,13 +597,15 @@ test("the matrix canary rejects changed or missing adapter bundles before contin
 
 test("the full study validates retained rows and staged bundles before launching another team", async () => {
   using host = offline();
-  using log = spyOn(console, "log").mockImplementation(() => {});
+  using _log = spyOn(console, "log").mockImplementation(() => {});
   const runId = "full-" + crypto.randomUUID();
   const root = host.fixture;
   const directory = join(root, runId);
   const bundle = join(root, "plugin/index.js");
   const quota = "10% used of Pro 10080min window";
-  using studyRoot = spyOn(studyIdentity, "fullStudyRoot").mockReturnValue(root);
+  using _studyRoot = spyOn(studyIdentity, "fullStudyRoot").mockReturnValue(
+    root,
+  );
   const resume = () => study(runId, quota);
   host.scheduleSpy.mockImplementation((phase, seed) =>
     pairs(phase, seed).slice(0, 1),
@@ -747,10 +749,17 @@ test("scripted matrix checks every arm and stops when managed finalization is ab
     simulateMatrix(["--phase", "full", "--seed", "42"]),
   ).rejects.toThrow("Expected pilot");
   await simulateMatrix(plan);
-  expect(log).toHaveBeenCalledTimes(28);
-  expect(host.run.mock.calls.map(([spec]) => spec.id)).toEqual(
+  const rows = log.mock.calls.map(([line]) => {
+    const { id, roles, grade } = JSON.parse(line);
+    return { id, roles, grade: { pass: grade.pass, status: grade.status } };
+  });
+  expect(rows).toEqual(
     matrixPlan(plan).pairs.flatMap((pair) =>
-      pair.labels.map((label) => pair.key + "-" + label),
+      pair.labels.map((label) => ({
+        id: pair.key + "-" + label,
+        roles: 4,
+        grade: { pass: true, status: "pass" },
+      })),
     ),
   );
   host.run.mockImplementation(async (spec) => {

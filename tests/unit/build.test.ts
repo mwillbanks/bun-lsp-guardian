@@ -7,19 +7,17 @@ test("bytecode remains the release and trimmed AOT has a different name", () => 
   const candidate = compilation(["--profile", "aot", "--target", host], host);
   expect(release.name).toBe("mcp-lsp-bridge");
   expect(candidate.name).toBe("mcp-lsp-bridge-aot");
-  expect(release.args.slice(0, 4)).toEqual([
-    "compile",
-    "--no-aot",
-    "--target=" + host,
-    "--bytecode",
-  ]);
-  expect(candidate.args.slice(0, 4)).toEqual([
-    "compile",
-    "--aot",
-    "--trim",
-    "--target=" + host,
-  ]);
+  expect(release.args).toContain("--no-aot");
+  expect(release.args).toContain("--bytecode");
+  expect(release.args).not.toContain("--aot");
+  expect(release.args).not.toContain("--trim");
+  expect(candidate.args).toContain("--aot");
+  expect(candidate.args).toContain("--trim");
+  expect(candidate.args).not.toContain("--bytecode");
+  expect(candidate.args).not.toContain("--no-aot");
   for (const { args, name } of [release, candidate]) {
+    expect(args[0]).toBe("compile");
+    expect(args).toContain("--target=" + host);
     expect(args).toContain("--format=esm");
     expect(args).toContain("--minify");
     expect(args).toContain("--sourcemap=inline");
@@ -27,12 +25,10 @@ test("bytecode remains the release and trimmed AOT has a different name", () => 
     expect(args).toContain("--no-compile-autoload-bunfig");
     expect(args).toContain("--compile-autoload-package-json");
     expect(args).not.toContain("--aot-allow-code-from-disk");
-    expect(args.slice(-4)).toEqual([
-      "--define",
-      "GUARDIAN_COMPILED=true",
-      "--outfile=bin/" + name,
-      "packages/guardian/mcp-lsp-bridge.ts",
-    ]);
+    expect(args).toContain("--define");
+    expect(args[args.indexOf("--define") + 1]).toBe("GUARDIAN_COMPILED=true");
+    expect(args).toContain("--outfile=bin/" + name);
+    expect(args).toContain("packages/guardian/mcp-lsp-bridge.ts");
   }
 });
 

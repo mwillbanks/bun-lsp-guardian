@@ -120,7 +120,7 @@ test("guardian-accept preserves child failures and rejects stale signoff only fo
   using env = host();
   const { guardian, task, requests } = env;
   const previous = process.env.GUARDIAN_EXECUTABLE;
-  using cwd = spyOn(process, "cwd").mockReturnValue(task.fixture.root);
+  using _cwd = spyOn(process, "cwd").mockReturnValue(task.fixture.root);
   const run = (code: string) =>
     accept([process.execPath, "-e", code], task.signal);
   try {
@@ -238,7 +238,7 @@ test.each([true, false])(
       evidence("PASS");
       const phases: string[] = [];
       let now = 0;
-      using clock = spyOn(performance, "now").mockImplementation(
+      using _clock = spyOn(performance, "now").mockImplementation(
         () => (now += 37),
       );
       const [result, signoff] = await Promise.all([
@@ -324,7 +324,7 @@ test.each(["reject-call", "invalid-call"])(
       writeFileSync(join(fixture.root, "added.ts"), "export const a = 1;");
       setMode(mode);
       let now = 0;
-      using clock = spyOn(performance, "now").mockImplementation(
+      using _clock = spyOn(performance, "now").mockImplementation(
         () => (now += 37),
       );
       await driver.turn(task);
