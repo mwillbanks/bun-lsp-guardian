@@ -31,39 +31,29 @@ function run(cmd: string[], cwd = ".", env = process.env) {
 
 // No filters means Bun must discover tests across the whole workspace.
 function selection(root: string, paths: string[]) {
-  if (
-    paths.some((p) => !isCode(p) || isConfig(p) || !existsSync(join(root, p)))
-  )
+  if (paths.some((path) => !isCode(path) || isConfig(path))) return [];
+  try {
+    const disk = snapshot(root);
+    if (paths.some((path) => !disk.files.has(path))) return [];
+
+    const next = index(root, disk);
+    // Uncertain imports add conservative consumers but cannot prove a direct mapping.
+    const known = { edges: next.edges, uncertain: new Set<string>() };
+    for (const path of paths) {
+      if (
+        next.uncertain.has(path) ||
+        !affected({ changes: [path], next: known, tests: disk.tests }).ids
+          .length
+      )
+        return [];
+    }
+    return affected({ changes: paths, next, tests: disk.tests }).ids.map(
+      (path) => "./" + path,
+    );
+  } catch {
+    // An unsupported snapshot or import graph cannot narrow discovery.
     return [];
-  if (
-    paths.every(
-      (p) =>
-        p.startsWith("packages/benchmarks/") ||
-        p.startsWith("tests/benchmark/"),
-    )
-  )
-    return ["./tests/benchmark", "./packages/benchmarks"];
-  if (
-    paths.some(
-      (p) => !p.startsWith("packages/guardian/src/") && !p.startsWith("tests/"),
-    )
-  )
-    return [];
-  const disk = snapshot(root);
-  const next = index(root, disk);
-  // Uncertain imports add conservative consumers but cannot prove a direct mapping.
-  const known = { edges: next.edges, uncertain: new Set<string>() };
-  for (const p of paths) {
-    if (
-      !disk.files.has(p) ||
-      next.uncertain.has(p) ||
-      !affected({ changes: [p], next: known, tests: disk.tests }).ids.length
-    )
-      return [];
   }
-  return affected({ changes: paths, next, tests: disk.tests }).ids.map(
-    (p) => "./" + p,
-  );
 }
 
 export function verify(mode: string, base?: string, head?: string) {
