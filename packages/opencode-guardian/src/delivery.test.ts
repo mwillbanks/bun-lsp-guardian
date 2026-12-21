@@ -128,6 +128,9 @@ test("managed receipts deliver the same context with or without tracing", async 
 
     const untraced = await collect({ mode: "managed" });
     expect(await collect({ mode: "managed", trace })).toEqual(untraced);
+    expect(
+      await collect({ mode: "managed", trace: join(mailbox, "trace") }),
+    ).toEqual(untraced);
     const pass = [
       "Current handoff: affected PASS (2 suites). Workspace not certified.",
     ];

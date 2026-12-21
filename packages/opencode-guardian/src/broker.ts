@@ -31,15 +31,11 @@ export type ObserveStatus = (call: {
   evidence?: Fields;
 }) => void;
 
-// The stream and checkpoint share a transport, not a second verification owner.
-export async function openBroker(
+export function spawnBroker(
   command: string,
   cwd: string,
   env: NodeJS.ProcessEnv,
-  signal: AbortSignal,
-  notify: (params?: Fields) => void,
 ) {
-  signal.throwIfAborted();
   const child = spawn(command, [], {
     cwd,
     env,
@@ -67,6 +63,19 @@ export async function openBroker(
       clearTimeout(kill);
     });
   }
+  return { child, closed, reap };
+}
+
+// The stream and checkpoint share a transport, not a second verification owner.
+export async function openBroker(
+  command: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+  notify: (params?: Fields) => void,
+) {
+  signal.throwIfAborted();
+  const { child, closed, reap } = spawnBroker(command, cwd, env);
   const active = Promise.withResolvers<void>();
   const pending = new Map<
     number,

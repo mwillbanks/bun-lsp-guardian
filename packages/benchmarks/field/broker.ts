@@ -1,7 +1,6 @@
 import { appendFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { Readable } from "node:stream";
 import { modernVersion } from "../../guardian/src/mcp/protocol";
 import { eventsExtension } from "../../guardian/src/mcp/events";
 import { createEffectiveInventory } from "../../guardian/src/workspace/graph";
@@ -42,6 +41,7 @@ export function publishReceipt(
 
 import {
   openBroker,
+  spawnBroker,
   type ObserveStatus,
 } from "../../opencode-guardian/src/broker";
 import { acceptanceSession } from "../../opencode-guardian/src/session";
@@ -61,20 +61,26 @@ export function withBroker(
       )
         throw Error("Guardian setup failed");
       signal.throwIfAborted();
-      const env = ownerEnvironment(f, guardian);
-      const child = Bun.spawn([guardian], {
-        cwd: f.root,
-        env,
-        stdin: "pipe",
-        stdout: "pipe",
-        stderr: "ignore",
-      });
       const mailbox = join(f.cache, "receipts");
       const inventory = createEffectiveInventory(f.root);
+      const { child, closed, reap } = spawnBroker(
+        guardian,
+        f.root,
+        ownerEnvironment(f, guardian),
+      );
       const active = Promise.withResolvers<void>();
       let failure: unknown;
       let closing = false;
-      const lines = createInterface({ input: Readable.from(child.stdout) });
+      const fail = (error: unknown) => {
+        failure ??= error;
+        active.reject(error);
+        reap(true);
+      };
+      child.once("error", fail);
+      child.stdin.on("error", fail);
+      const lines = createInterface({ input: child.stdout });
+      // A destroyed pipe can close without emitting end.
+      child.stdout.once("close", () => lines.close());
       const reading = (async () => {
         try {
           for await (const line of lines) {
@@ -91,31 +97,30 @@ export function withBroker(
           }
           if (!closing) throw Error("Guardian stream closed");
         } catch (error) {
-          failure = error;
-          active.reject(error);
+          fail(error);
           rmSync(mailbox, { force: true });
         }
       })();
       const abort = () => {
         active.reject(signal.reason);
-        child.kill();
+        reap(true);
       };
       signal.addEventListener("abort", abort, { once: true });
       const close = async () => {
         closing = true;
+        reap(false);
         try {
-          if (child.exitCode === null && !signal.aborted) {
-            child.stdin.write(
+          if (!failure && child.stdin.writable && !signal.aborted) {
+            child.stdin.end(
               JSON.stringify({
                 jsonrpc: "2.0",
                 method: "notifications/cancelled",
                 params: { requestId: 1 },
               }) + "\n",
             );
-            await child.stdin.end();
           }
         } finally {
-          await Promise.all([child.exited, reading]);
+          await Promise.all([closed, reading]);
           signal.removeEventListener("abort", abort);
         }
         if (failure) throw failure;
@@ -135,7 +140,6 @@ export function withBroker(
             params: { name, arguments: { autoVerify: false }, _meta },
           }) + "\n",
         );
-        await child.stdin.flush();
         await active.promise;
         return close;
       } catch (error) {

@@ -31,6 +31,10 @@ import {appendFileSync,readFileSync} from "node:fs";
 const read = name => JSON.parse(readFileSync(import.meta.dir+"/"+name,"utf8"));
 const record = value => appendFileSync(import.meta.dir+"/requests",JSON.stringify(value)+"\\n");
 if(process.argv[2]==="skills") process.exit(read("mode")==="fail" ? 1 : 0);
+if(read("mode")==="resist") {
+  process.on("SIGTERM",()=>record({method:"SIGTERM",pid:process.pid}));
+  setTimeout(()=>{record({method:"watchdog"});process.exit(1)}, 10000);
+}
 const emit = row => console.log(JSON.stringify({jsonrpc:"2.0",...row}));
 for await (const line of createInterface({input:process.stdin})) {
   const {id,method,params} = JSON.parse(line);
@@ -189,6 +193,12 @@ test("passive owner streams publish matching evidence, cancel on close and clear
     method: "notifications/cancelled",
     params: { requestId: 1 },
   });
+  setMode("resist");
+  const stop = await passive.setup!(fixture, "guardian", signal);
+  await stop?.();
+  const terminated = requests().at(-1);
+  expect(terminated.method).toBe("SIGTERM");
+  expect(() => process.kill(terminated.pid, 0)).toThrow();
   setMode("reject");
   await expect(passive.setup!(fixture, "guardian", signal)).rejects.toThrow(
     "Guardian stream rejected",

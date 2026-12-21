@@ -169,7 +169,9 @@ if(config.plugins) {
   const {trace} = config.plugins[0].options;
   const row = (step,items)=>JSON.stringify({step,items,session:sessionID});
   const item = {id:"a",digest:Bun.SHA256.hash("ok","hex"),bytes:2};
-  fs.writeFileSync(trace,[row(1,[]),row(2,[item]),sessionID==="corrupt"?"{":""].join("\\n"));
+  if(sessionID==="missing") fs.unlinkSync(trace);
+  else if(sessionID==="null-item") fs.writeFileSync(trace,[row(1,[]),row(2,[null])].join("\\n"));
+  else fs.writeFileSync(trace,[row(1,[]),row(2,[item]),sessionID==="corrupt"?"{":""].join("\\n"));
 }
 `;
 
@@ -232,15 +234,18 @@ test("OpenCode separates status from dispatch, isolates qualification and delete
     await expect(plain.turn({ ...task, prompt: "failed" })).rejects.toThrow(
       "cleanup failed",
     );
-    expect(
-      (await driver.turn({ ...task, prompt: "corrupt" })).dispatchUnknown,
-    ).toBe(true);
+    for (const prompt of ["corrupt", "null-item", "missing"])
+      expect((await driver.turn({ ...task, prompt })).dispatchUnknown).toBe(
+        true,
+      );
     expect(read("deleted").trim().split("\n")).toEqual([
       "review",
       "plain",
       "invalid",
       "failed",
       "corrupt",
+      "null-item",
+      "missing",
     ]);
   });
 }, 30000);

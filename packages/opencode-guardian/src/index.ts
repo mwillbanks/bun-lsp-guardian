@@ -99,18 +99,23 @@ export default Plugin.define({
           /* No current receipt: normal pull remains available. */
         }
       }
-      if (typeof trace === "string")
-        appendFileSync(
-          trace,
-          JSON.stringify({
-            step,
-            session: hash(event.sessionID),
-            items,
-            unknown,
-            ...injection,
-          }) + "\n",
-          { mode: 0o600 },
-        );
+      if (typeof trace === "string") {
+        try {
+          appendFileSync(
+            trace,
+            JSON.stringify({
+              step,
+              session: hash(event.sessionID),
+              items,
+              unknown,
+              ...injection,
+            }) + "\n",
+            { mode: 0o600 },
+          );
+        } catch {
+          // Trace gaps invalidate benchmark evidence, not the delivered context.
+        }
+      }
     });
   },
 });

@@ -368,21 +368,10 @@ export function openCodeStream({
     if (dispatch?.dispatchUnknown)
       console.error(
         "Unresolved dispatch",
-        role,
         JSON.stringify({
-          rows: trace?.map((r) =>
-            isRecord(r) && Array.isArray(r.items)
-              ? [
-                  r.step,
-                  r.items.length,
-                  r.items
-                    .filter((x) => x.unsupported)
-                    .map((x) => x.unsupported),
-                ]
-              : null,
-          ),
-          tools: tools.map((t) => [t.sourceStep, t.classification]),
-          steps: timeline.map((s) => s.deliveries.length),
+          rows: trace?.length,
+          tools: tools.length,
+          steps: timeline.length,
         }),
       );
     return {
@@ -578,16 +567,21 @@ export function createOpenCodeDriver({
         );
         drain();
         const rows: unknown[] = [];
-        if (plugin)
-          for (const line of readFileSync(trace, "utf8")
-            .split("\n")
-            .filter(Boolean)) {
+        if (plugin) {
+          let contents = "";
+          try {
+            contents = readFileSync(trace, "utf8");
+          } catch {
+            // Empty evidence keeps dispatch unknown without losing the turn.
+          }
+          for (const line of contents.split("\n").filter(Boolean)) {
             try {
               rows.push(JSON.parse(line));
             } catch {
               rows.push(null);
             }
           }
+        }
         const result = stream.finish(
           code,
           isolated && !plugin ? undefined : rows,
