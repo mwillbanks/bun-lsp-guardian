@@ -15,6 +15,87 @@ import { dirname, resolve } from "node:path";
 import { generate } from "../../packages/benchmarks/generate";
 import { connect } from "../integration/mcp-client";
 import { target, edit } from "../../packages/benchmarks/workloads";
+type Client = Awaited<ReturnType<typeof connect>>;
+type Acquire = () => Promise<Client>;
+
+async function withClients<T>(
+  peers: Acquire[],
+  acquireParent: Acquire,
+  run: (clients: Client[], parent: Client) => Promise<T>,
+) {
+  const owned = new Set<Client>();
+  async function acquire(start: Acquire) {
+    const client = await start();
+    owned.add(client);
+    return client;
+  }
+  async function closeAll() {
+    return Promise.allSettled([...owned].map((client) => client.close()));
+  }
+
+  let result: T;
+  try {
+    const settled = await Promise.allSettled(peers.map(acquire));
+    const clients = settled.map((entry) => {
+      if (entry.status === "rejected") throw entry.reason;
+      return entry.value;
+    });
+    result = await run(clients, await acquire(acquireParent));
+  } catch (error) {
+    await closeAll();
+    throw error;
+  }
+  for (const entry of await closeAll()) {
+    if (entry.status === "rejected") throw entry.reason;
+  }
+  return result;
+}
+
+async function qualifyStartupFailures(
+  root: string,
+  command: string[] | undefined,
+  env: NodeJS.ProcessEnv,
+) {
+  for (const phase of ["peer", "parent"]) {
+    const pids: number[] = [];
+    const start = async () => {
+      const client = await connect(root, command, env);
+      pids.push(client.pid);
+      return client;
+    };
+    const pidPath = resolve(root, "failed-client.pid");
+    const fail = () =>
+      connect(
+        root,
+        [
+          process.execPath,
+          "-e",
+          "await Bun.write(process.argv[1], String(process.pid)); process.exit(7);",
+          pidPath,
+        ],
+        env,
+      );
+    const notReached = async (): Promise<never> => {
+      assert.fail("Startup failure reached the next qualification step");
+    };
+
+    await assert.rejects(
+      withClients(
+        [start, phase === "peer" ? fail : start],
+        phase === "peer" ? notReached : fail,
+        notReached,
+      ),
+      /^Error: Unexpected MCP EOF$/,
+    );
+    assert.equal(pids.length, phase === "peer" ? 1 : 2);
+    pids.push(Number(readFileSync(pidPath, "utf8")));
+    for (const pid of pids) {
+      assert.ok(Number.isSafeInteger(pid) && pid > 0);
+      assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    }
+  }
+}
+
 async function retired(path: string) {
   if (!existsSync(path)) return;
   await new Promise<void>((resolve, reject) => {
@@ -92,69 +173,69 @@ for (const command of [
       if (abandoned.exitCode === null) abandoned.kill("SIGKILL");
       await abandoned.exited;
     }
-    const clients = await Promise.all(
-      ["Aa123x", "xY72B2"].map((id) => connect(f.root, command, launch(id))),
-    );
-    const parent = await connect(f.root, command, env);
-    let original: Awaited<ReturnType<typeof parent.call>> | undefined;
+    let original: Awaited<ReturnType<Client["call"]>> | undefined;
     let originalId: unknown;
     const args = { scope: "affected", files: [target], compact: true };
-    try {
-      for (const count of [1, 2]) {
-        if (count === 2) edit(f, "leaf", 1);
-        const replies = await Promise.all(
-          clients.map((c) => c.call("get_status", args)),
-        );
-        assert.ok(
-          replies.every(
-            (r) => r.status === "PASS" && r.workspaceStatus === "UNVERIFIED",
-          ),
-          JSON.stringify(replies),
-        );
-        assert.deepEqual(replies.map((r) => r.executed).sort(), [0, 1]);
-        assert.deepEqual(replies.map((r) => r.providersReused).sort(), [
-          false,
-          true,
-        ]);
-        assert.equal(readFileSync(ledger, "utf8"), "x".repeat(count));
-        const detail = await clients[1].call("get_details", {
-          id: replies[0].id,
-        });
-        assert.equal(typeof detail.ownerId, "string");
-        assert.equal(typeof detail.revision, "string");
-        assert.equal(detail.revision, detail.fingerprint);
-        assert.equal(detail.executed, replies[0].executed);
-        for (const reply of replies) {
-          assert.equal(reply.ownerId, detail.ownerId);
-          assert.equal(reply.revision, detail.revision);
+    await withClients(
+      ["Aa123x", "xY72B2"].map(
+        (id) => () => connect(f.root, command, launch(id)),
+      ),
+      () => connect(f.root, command, env),
+      async (clients, parent) => {
+        for (const count of [1, 2]) {
+          if (count === 2) edit(f, "leaf", 1);
+          const replies = await Promise.all(
+            clients.map((c) => c.call("get_status", args)),
+          );
+          assert.ok(
+            replies.every(
+              (r) => r.status === "PASS" && r.workspaceStatus === "UNVERIFIED",
+            ),
+            JSON.stringify(replies),
+          );
+          assert.deepEqual(replies.map((r) => r.executed).sort(), [0, 1]);
+          assert.deepEqual(replies.map((r) => r.providersReused).sort(), [
+            false,
+            true,
+          ]);
+          assert.equal(readFileSync(ledger, "utf8"), "x".repeat(count));
+          const detail = await clients[1].call("get_details", {
+            id: replies[0].id,
+          });
+          assert.equal(typeof detail.ownerId, "string");
+          assert.equal(typeof detail.revision, "string");
+          assert.equal(detail.revision, detail.fingerprint);
+          assert.equal(detail.executed, replies[0].executed);
+          for (const reply of replies) {
+            assert.equal(reply.ownerId, detail.ownerId);
+            assert.equal(reply.revision, detail.revision);
+          }
+          if (!original) {
+            original = detail;
+            originalId = replies[0].id;
+          } else {
+            assert.notEqual(detail.revision, original.revision);
+            assert.equal(detail.ownerId, original.ownerId);
+          }
         }
-        if (!original) {
-          original = detail;
-          originalId = replies[0].id;
-        } else {
-          assert.notEqual(detail.revision, original.revision);
-          assert.equal(detail.ownerId, original.ownerId);
-        }
-      }
-      await clients[0].close();
-      assert.deepEqual(
-        await parent.call("get_details", { id: originalId }),
-        original,
-      );
-      await assert.rejects(parent.call("get_details", { id: "unknown" }));
-      const hit = await clients[1].call("get_status", args);
-      assert.equal(hit.executed, 0);
-      assert.equal(hit.providersReused, true);
-      assert.equal(
-        (await clients[1].call("force_run", { files: [target] })).status,
-        "PASS",
-      );
-      assert.equal(readFileSync(ledger, "utf8"), "xxx");
-      await clients[1].close();
-      assert.equal((await parent.call("get_status", args)).executed, 0);
-    } finally {
-      await Promise.all([...clients, parent].map((c) => c.close()));
-    }
+        await clients[0].close();
+        assert.deepEqual(
+          await parent.call("get_details", { id: originalId }),
+          original,
+        );
+        await assert.rejects(parent.call("get_details", { id: "unknown" }));
+        const hit = await clients[1].call("get_status", args);
+        assert.equal(hit.executed, 0);
+        assert.equal(hit.providersReused, true);
+        assert.equal(
+          (await clients[1].call("force_run", { files: [target] })).status,
+          "PASS",
+        );
+        assert.equal(readFileSync(ledger, "utf8"), "xxx");
+        await clients[1].close();
+        assert.equal((await parent.call("get_status", args)).executed, 0);
+      },
+    );
     for (let attempt = 0; attempt < 17; attempt++) {
       const client = await connect(f.root, command, env);
       await client.close();
@@ -211,6 +292,12 @@ for (const command of [
       await restarted.close();
     }
     await retired(stale);
+    const failureFixture = generate("small");
+    try {
+      await qualifyStartupFailures(failureFixture.root, command, env);
+    } finally {
+      failureFixture.cleanup();
+    }
   } finally {
     f.cleanup();
     rmSync(tools, { recursive: true, force: true });
