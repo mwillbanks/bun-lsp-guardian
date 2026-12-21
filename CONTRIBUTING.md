@@ -25,6 +25,9 @@ Runtime lines and functions must each exceed 95% coverage.
 Use the Guardian qualification workflow to run benchmark controls manually.
 Forks retain scanner reports as artifacts without write access.
 
+The release workflow checks the squash commit on `main`. Use a conventional title.
+Commit body lines have no length limit.
+
 ## Compare native builds
 
 Run `bun run build --profile bytecode` for the release binary or `bun run build --profile aot` for the trimmed candidate.
