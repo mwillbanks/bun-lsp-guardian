@@ -67,6 +67,13 @@ function compareVersions(
   return 0;
 }
 
+function includesEveryEntry(changelog: Section, docs: Section): boolean {
+  const docsEntries = new Set(extractBullets(docs.body).map(normalize));
+  return extractBullets(changelog.body).every((entry) =>
+    docsEntries.has(normalize(entry)),
+  );
+}
+
 type ReadFile = (path: string) => Promise<string>;
 
 async function check(read: ReadFile): Promise<void> {
@@ -138,23 +145,16 @@ async function check(read: ReadFile): Promise<void> {
         `Docs release notes heading must mirror CHANGELOG.md: ${section.heading}`,
       );
     }
-    const pageBody = normalize(page.body);
-    for (const bullet of extractBullets(section.body)) {
-      if (!pageBody.includes(normalize(bullet))) {
-        throw new Error(
-          `Docs release notes section ${section.heading} must include every CHANGELOG.md entry.`,
-        );
-      }
-    }
-  }
-  const docsUnreleased = normalize(docs[0].body);
-  const bullets = extractBullets(changelog[0].body);
-  for (const bullet of bullets) {
-    if (!docsUnreleased.includes(normalize(bullet))) {
+    if (!includesEveryEntry(section, page)) {
       throw new Error(
-        "Docs release notes [Unreleased] must include every CHANGELOG.md entry.",
+        `Docs release notes section ${section.heading} must include every CHANGELOG.md entry.`,
       );
     }
+  }
+  if (!includesEveryEntry(changelog[0], docs[0])) {
+    throw new Error(
+      "Docs release notes [Unreleased] must include every CHANGELOG.md entry.",
+    );
   }
 }
 
