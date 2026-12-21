@@ -12,6 +12,9 @@ test("reject timer aliases, indirect imports and wall clocks", async () => {
     'import * as perf from "node:perf_hooks"; perf.performance.now();',
     'import {wait} from "./barrel"; wait();',
     'const {sleep}=await import("bun"); sleep(1);',
+    'await import("./integration/fixture");',
+    "await import(`./integration/fixture`);",
+    'const fixture = require("./integration/fixture");',
   ];
   const inputs = Object.fromEntries(
     cases.map((source, i) => ["case" + i + ".ts", source]),
@@ -36,7 +39,12 @@ test("reject timer aliases, indirect imports and wall clocks", async () => {
     `,
       "indirect.ts": 'import {pause} from "./helper"; pause()',
       "helper.ts": "export const pause=()=>setTimeout(()=>{},1);",
+      "standalone-helper.ts": "Date.now();",
       "valid.ts": `
+        function shadowedLoader(require: (path: string) => void) {
+          require("./integration/fixture");
+        }
+        require(\`./standalone-helper\`);
         new Date(0); const clock={now:()=>0}; clock.now();
         function deterministic(setTimeout: () => void) { setTimeout(); }
         { const Date = {now:()=>0}; Date.now(); }
@@ -72,7 +80,7 @@ scheduler.wait(1);
 let wait; wait = setTimeout.bind(globalThis); wait(1);
 wait = () => {}; wait();
 import "../benchmarks/shared";`,
-      "packages/benchmarks/run.ts": 'await import("./shared");',
+      "packages/benchmarks/run.ts": "await import(`./shared`);",
       "packages/benchmarks/shared.ts": "Date.now();",
       "packages/demo/barrel.ts":
         'export {setTimeout as later} from "node:timers";',
@@ -97,6 +105,9 @@ export const {setTimeout: timeout} = await import("node:timers/promises");`,
   expect(issues("sample.ts")).toHaveLength(6);
   expect(issues("helper.ts")).toHaveLength(1);
   expect(issues("valid.ts")).toHaveLength(0);
+  expect(issues("standalone-helper.ts")).toEqual([
+    "standalone-helper.ts:1 Date.now",
+  ]);
   expect(issues("packages/demo/clock.test.ts")).toEqual([
     "packages/demo/clock.test.ts:3 timers.setTimeout",
     "packages/demo/clock.test.ts:4 timers.setTimeout",

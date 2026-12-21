@@ -96,7 +96,12 @@ function excludeRuntime(sources: Map<string, ts.SourceFile>) {
               node.expression.kind === ts.SyntaxKind.ImportKeyword
             ? node.arguments[0]
             : undefined;
-      if (spec && ts.isStringLiteral(spec) && spec.text.startsWith(".")) {
+      if (
+        spec &&
+        (ts.isStringLiteral(spec) ||
+          ts.isNoSubstitutionTemplateLiteral(spec)) &&
+        spec.text.startsWith(".")
+      ) {
         const target = resolveModule(join(dirname(path), spec.text), sources);
         if (target) exclude(target);
       }
@@ -184,6 +189,24 @@ function inspect(files: string[], sources: Map<string, ts.SourceFile>) {
       if (property === "default") return from;
       return from + "." + property;
     }
+    const loaderOrigins = new Map<ts.CallExpression, string>();
+    function loaderOrigin(node: ts.CallExpression): string | undefined {
+      const cached = loaderOrigins.get(node);
+      if (cached !== undefined) return cached;
+      const spec = node.arguments[0];
+      if (
+        (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+          (ts.isIdentifier(node.expression) &&
+            node.expression.text === "require" &&
+            !names.has("require"))) &&
+        spec &&
+        (ts.isStringLiteral(spec) || ts.isNoSubstitutionTemplateLiteral(spec))
+      ) {
+        const from = origin(node, spec.text);
+        loaderOrigins.set(node, from);
+        return from;
+      }
+    }
     function identity(node: ts.Node): string {
       if (
         ts.isAwaitExpression(node) ||
@@ -193,15 +216,8 @@ function inspect(files: string[], sources: Map<string, ts.SourceFile>) {
       )
         return identity(node.expression);
       if (ts.isCallExpression(node)) {
-        if (
-          (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-            (ts.isIdentifier(node.expression) &&
-              node.expression.text === "require" &&
-              !names.has("require"))) &&
-          node.arguments[0] &&
-          ts.isStringLiteral(node.arguments[0])
-        )
-          return origin(node, node.arguments[0].text);
+        const from = loaderOrigin(node);
+        if (from !== undefined) return from;
         const callee = identity(node.expression);
         if (callee.endsWith(".bind")) return callee.slice(0, -5);
       }
@@ -321,6 +337,7 @@ function inspect(files: string[], sources: Map<string, ts.SourceFile>) {
         ts.isIdentifier(node.left)
       )
         names.set(node.left.text, identity(node.right));
+      if (ts.isCallExpression(node)) loaderOrigin(node);
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         const name = identity(node.expression)
           .replace(/\.(call|apply)$/, "")
