@@ -7,6 +7,8 @@ description: Check distribution status before installing Guardian.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-21
+
 - See test failures alongside runner errors and recover verification after a worker exits. Subscriptions keep matching edits during bursts and signal gaps when path lists exceed 512 entries.
 - Discover skills without resource template errors and reconnect after interrupted requests.
 - See which targets Guardian skipped and which checks remain before workspace verification.
