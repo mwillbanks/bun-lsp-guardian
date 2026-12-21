@@ -73,6 +73,7 @@ export class Session {
     private command: string[],
     private cwd = process.cwd(),
     private onInvalidate?: (file?: string, affectedFiles?: string[]) => void,
+    private onClose?: () => void,
   ) {
     const env = childEnvironment();
     this.child = Bun.spawn(command, {
@@ -211,13 +212,16 @@ export class Session {
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
     this.child.kill();
+    this.onClose?.();
   }
 }
 
 // A lost reply must not replay a potentially completed test run.
 export class Provider {
   onInvalidate?: (file?: string, affectedFiles?: string[]) => void;
+  onDisconnect?: () => void;
   private session?: Session;
+  private initialized?: Promise<void>;
   private failures = 0;
   private retryAt = 0;
 
@@ -241,12 +245,28 @@ export class Provider {
       if (performance.now() < this.retryAt) throw Error("Provider restarting");
       try {
         remaining(deadline, 5000);
-        this.session = new Session(
+        const session: Session = new Session(
           typeof this.command === "function" ? this.command() : this.command,
           process.cwd(),
-          this.onInvalidate,
+          (file, affected) => {
+            if (session === this.session && !session.closed)
+              this.onInvalidate?.(file, affected);
+          },
+          () => {
+            if (session === this.session) this.onDisconnect?.();
+          },
         );
-        await this.session.initialize(remaining(deadline, 5000), signal);
+        this.session = session;
+        this.initialized = session
+          .initialize(remaining(deadline, 5000), signal)
+          .catch((error) => {
+            if (this.session === session) {
+              this.retryAt =
+                performance.now() + Math.min(2000, 50 * 2 ** this.failures++);
+              session.close();
+            }
+            throw error;
+          });
       } catch (error) {
         this.session?.close();
         this.retryAt =
@@ -254,8 +274,10 @@ export class Provider {
         throw error;
       }
     }
+    const session = this.session;
+    await this.initialized;
     const timeout = remaining(deadline, 60_000);
-    const result = await this.session.request<T>(
+    const result = await session.request<T>(
       method,
       method.startsWith("bunTest/")
         ? { ...params, deadline: now() + timeout }
@@ -264,6 +286,8 @@ export class Provider {
       signal,
     );
     signal?.throwIfAborted();
+    if (session !== this.session || session.closed)
+      throw Error("Provider closed");
     this.failures = 0;
     return result;
   }

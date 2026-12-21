@@ -114,4 +114,6 @@ To give agents these commands, run `guardian skills setup` in the project root. 
 
 Check the tool schema before sending `brief: true` to `get_status`. Use `compact: true` when brief output is unavailable. Both formats preserve the requested scope. A subscription can report changes without sending them to the model. Keep the four tools available even when the client supports events. No editor plugin is required.
 
+If the test worker disconnects, Guardian signals a gap. Read a fresh snapshot. Active watches prepare the replacement worker together. Passive subscriptions wait for the next check. Worker generations can restart, but the owner's event sequence continues.
+
 Continuous feedback is optional. Finish related edits before requesting affected status. At handoff, reuse only current evidence for the required files and checks. Before accepting integrated work, verify the workspace with `get_status` and `{}`. A notification or successful agent exit alone cannot certify the result.

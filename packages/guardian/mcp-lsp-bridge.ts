@@ -166,6 +166,7 @@ export async function serveMcp(
       "deadline" in args && typeof args.deadline === "number"
         ? args.deadline
         : now() + 88_000;
+    const epoch = interests.epoch;
     try {
       if (method === "bunTest/coverage")
         return await tests.request<TestResult>(method, args, signal, deadline);
@@ -239,6 +240,7 @@ export async function serveMcp(
         deadline,
       );
       const stale =
+        epoch !== interests.epoch ||
         result.status === "STALE" ||
         result.generation !== plan.generation ||
         result.fingerprint !== plan.fingerprint ||
@@ -456,9 +458,13 @@ export async function serveMcp(
     !process.argv.includes("--guardian-types")
       ? sharedVerifier(entry, native ? [entry] : [executable, entry])
       : undefined;
-  const interests = new Interests(ownerId, async () => {
-    await tests.request("bunTest/prepare", {});
+  const interests = new Interests(ownerId, async (signal) => {
+    await tests.request("bunTest/prepare", {}, signal);
   });
+  tests.onDisconnect = () => {
+    cache = undefined;
+    if (!lifetime.signal.aborted) interests.disconnect();
+  };
   tests.onInvalidate = (file, affected) => interests.invalidate(file, affected);
   const verifier =
     shared ?? new VerificationQueue(handle, interests, profileClock());
@@ -557,6 +563,7 @@ export async function serveMcp(
     if (lifetime.signal.aborted) return;
     output.close();
     lifetime.abort();
+    interests.close();
     streams.close();
     stopRequests();
     shared?.close();

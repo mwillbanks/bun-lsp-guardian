@@ -63,6 +63,7 @@ export class VerificationQueue {
   ) {}
 
   private auto = new AutoChecks(async (files, signal) => {
+    const epoch = this.interests.epoch;
     try {
       await this.request(
         "bunTest/status",
@@ -70,7 +71,7 @@ export class VerificationQueue {
         signal,
       );
     } catch {
-      if (!signal.aborted)
+      if (!signal.aborted && epoch === this.interests.epoch)
         this.interests.publish({
           result: { status: "UNAVAILABLE", scope: "affected" },
           files,
@@ -87,7 +88,7 @@ export class VerificationQueue {
     if (auto) {
       const leave = this.auto.enroll(this.interests, auto, signal);
       try {
-        await this.interests.prepare();
+        await this.interests.prepare(signal);
         signal.throwIfAborted();
       } catch (error) {
         leave();
@@ -141,6 +142,7 @@ export class VerificationQueue {
       const queueMs =
         queued === undefined ? undefined : this.queueClock!() - queued;
       group.active = controller;
+      const epoch = this.interests.epoch;
       try {
         const reply = await this.verify(
           method,
@@ -148,7 +150,7 @@ export class VerificationQueue {
           controller.signal,
           signal,
         );
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted && epoch === this.interests.epoch)
           this.interests.publish({
             result: { ...reply, coverageMode: method === "bunTest/coverage" },
             files: args.files ?? [],

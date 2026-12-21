@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Interests } from "../../packages/guardian/src/verification/interests";
 import { createStreams } from "../../packages/guardian/src/mcp/subscriptions";
 import {
   decodeRequest,
@@ -125,7 +126,15 @@ function fixture() {
       ["src/a.ts"],
     );
   }
-  return { frames, wait, open, publish, timers, close: streams.close };
+  return {
+    frames,
+    wait,
+    open,
+    publish,
+    timers,
+    close: streams.close,
+    sink: streams.publish,
+  };
 }
 
 test("acknowledge effective scopes before interleaved updates and isolate cancellation", async () => {
@@ -166,6 +175,31 @@ test("acknowledge effective scopes before interleaved updates and isolate cancel
     }).done,
   ).rejects.toMatchObject({ code: -32602 });
 });
+test("a worker gap keeps the owner subscription live across generation reset", async () => {
+  const f = fixture();
+  const owner = new Interests("owner");
+  const uri = "guardian://current";
+  const stream = f.open(1, "subscriptions/listen", {
+    notifications: { resourceSubscriptions: [uri] },
+  });
+  owner.attachInterest({}, f.sink, stream.controller.signal);
+  owner.publish({ files: [], result: { status: "PASS", generation: 10 } });
+  owner.disconnect();
+  owner.publish({ files: [], result: { status: "FAIL", generation: 1 } });
+  owner.invalidate("src/a.ts");
+  await f.wait(5);
+  expect(f.frames.slice(1)).toEqual(
+    Array(4).fill(
+      expect.objectContaining({
+        method: "notifications/resources/updated",
+      }),
+    ),
+  );
+  stream.controller.abort();
+  await stream.done;
+  f.close();
+});
+
 test("legacy subscriptions use URI updates without stream metadata", async () => {
   const f = fixture(),
     params = { uri: "guardian://current" };

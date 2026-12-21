@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { debounce } from "../workspace/watcher";
 
 type Reply = Record<string, unknown>;
@@ -136,19 +137,91 @@ export class Interests {
   private latest = new Map<string, { signature: string; failed: boolean }>();
   private generation = -1;
   private dirty = new Set<string>();
+  private incarnation = 0;
   private ready?: Promise<void>;
+  private watches = new Set<() => void>();
+  private lifetime?: AbortController;
+  private recovering = false;
   private affected = new Map<string, string[]>();
   constructor(
     private ownerId: string = crypto.randomUUID(),
-    private start?: () => Promise<void>,
+    private start?: (signal: AbortSignal) => Promise<void>,
   ) {}
 
-  async prepare() {
-    this.ready ??= this.start?.().catch((error) => {
+  get epoch() {
+    return this.incarnation;
+  }
+
+  async prepare(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const leave = () => {
+      signal.removeEventListener("abort", leave);
+      this.watches.delete(leave);
+      if (this.watches.size) return;
+      this.lifetime?.abort();
+      this.lifetime = undefined;
       this.ready = undefined;
+    };
+    this.watches.add(leave);
+    signal.addEventListener("abort", leave, { once: true });
+    this.lifetime ??= new AbortController();
+    try {
+      await this.ensureReady(this.lifetime.signal);
+    } catch (error) {
+      leave();
       throw error;
-    });
-    await this.ready;
+    }
+  }
+
+  private ensureReady(signal: AbortSignal) {
+    if (!this.ready && this.start) {
+      const ready = this.start(signal).catch((error) => {
+        if (this.ready === ready) this.ready = undefined;
+        throw error;
+      });
+      this.ready = ready;
+    }
+    return this.ready;
+  }
+
+  close() {
+    for (const leave of this.watches) leave();
+  }
+
+  disconnect() {
+    this.incarnation++;
+    this.generation = -1;
+    this.latest.clear();
+    this.affected.clear();
+    this.dirty.clear();
+    this.ready = undefined;
+    if (this.listeners.size)
+      this.emit({ transition: "gap", status: "STALE" }, []);
+    if (this.start && this.lifetime && !this.recovering) void this.recover();
+  }
+
+  private async recover() {
+    this.recovering = true;
+    try {
+      // Let the closing session finish rejecting requests before restarting.
+      await Promise.resolve();
+      while (this.lifetime) {
+        const { signal } = this.lifetime;
+        const shared = this.ready;
+        try {
+          const attempt = shared ?? this.ensureReady(signal);
+          await attempt;
+          if (attempt === this.ready) return;
+        } catch {
+          // A joining client can start preparation first. Give existing watches
+          // their own retry before backing off on recovery failures.
+          if (!shared && !signal.aborted)
+            await delay(2000, undefined, { signal }).catch(() => {});
+        }
+      }
+    } finally {
+      this.recovering = false;
+    }
   }
 
   attachInterest(
