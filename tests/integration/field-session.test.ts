@@ -1,8 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import {
+  execute,
   IsolationError,
   scriptedDriver,
+  scriptedTurn,
 } from "../../packages/benchmarks/field/actors";
 import { runSession } from "../../packages/benchmarks/field/session";
 import { planPairs } from "../../packages/benchmarks/field/schedule";
@@ -74,6 +76,8 @@ test.each([
   const sessionMs = 20_000;
   const roleMs = 10_000;
   let sessionDeadlines = 0;
+  let gradeStopped = false;
+  let stoppedOnCancellation = false;
   const deadline = spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
     if (ms !== sessionMs) return new AbortController().signal;
     if (++sessionDeadlines === 1) return agent.signal;
@@ -81,20 +85,58 @@ test.each([
       agent.abort();
       if (scenario === "caller cancels grading") caller.abort();
       if (scenario === "grade expires") grader.abort();
+      stoppedOnCancellation = gradeStopped;
     });
     return grader.signal;
+  });
+  // Keep a real verifier test process for revision-bound evidence.
+  // Stub only the independent grader's external commands.
+  const pid = 42;
+  const realSpawn = Bun.spawn;
+  const realKill = process.kill;
+  let grading = false;
+  let gradeStarted = false;
+  const spawn = spyOn(Bun, "spawn").mockImplementation(((
+    ...args: unknown[]
+  ) => {
+    if (!grading) return Reflect.apply(realSpawn, Bun, args);
+    gradeStarted = true;
+    const command = args[0];
+    const code =
+      Array.isArray(command) && command.includes("./packages/p0/leaf0.test.ts")
+        ? 1
+        : 0;
+    return {
+      pid,
+      exitCode: code,
+      exited: Promise.resolve(code),
+      stdout: new ReadableStream({ start: (stream) => stream.close() }),
+    };
+  }) as typeof Bun.spawn);
+  const kill = spyOn(process, "kill").mockImplementation((target, signal) => {
+    if (!grading || target !== -pid) return realKill(target, signal);
+    gradeStopped = true;
+    return true;
   });
   try {
     const attempt = await runSession(
       { pair, arm: "cli", roleMs, sessionMs, signal: caller.signal },
       {
         async turn(task) {
-          const result = await scriptedDriver.turn(task);
-          if (
-            task.role === "signoff" &&
-            scenario === "agent expires before signoff"
-          )
-            agent.abort();
+          const result = await scriptedTurn(task, false);
+          if (task.role === "verifier") {
+            const run = await execute(
+              ["bun", "test"],
+              task.fixture,
+              task.signal,
+              task.observer.env,
+            );
+            expect(run.code).toBe(0);
+          }
+          if (task.role === "signoff") {
+            grading = true;
+            if (scenario === "agent expires before signoff") agent.abort();
+          }
           return result;
         },
       },
@@ -102,6 +144,8 @@ test.each([
     );
     const lateSignoff = scenario === "agent expires before signoff";
     expect(sessionDeadlines).toBe(lateSignoff ? 1 : 2);
+    expect(gradeStarted).toBe(!lateSignoff);
+    expect(stoppedOnCancellation).toBe(!lateSignoff && status === "incomplete");
     expect(agent.signal.aborted).toBe(true);
     expect(attempt.roles.at(-1)?.status).toBe(
       lateSignoff ? "incomplete" : "complete",
@@ -114,6 +158,8 @@ test.each([
       expect(attempt.confirmationMs).toBeNull();
     }
   } finally {
+    kill.mockRestore();
+    spawn.mockRestore();
     deadline.mockRestore();
   }
 });
