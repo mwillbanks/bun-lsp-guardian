@@ -35,12 +35,14 @@ export async function buildDocs(options: BuildOptions = {}): Promise<void> {
         join(stage, "assets/style.css"),
         "--minify",
       ],
-      { cwd: project, stdout: "pipe", stderr: "pipe" },
+      { cwd: project, stdout: "ignore", stderr: "pipe" },
     );
-    const [client, server, cssExit] = await Promise.all([
+    const cssDiagnostics = new Response(css.stderr).text();
+    const [client, server, cssExit, cssError] = await Promise.all([
       Bun.build({
         entrypoints: [resolve(project, "app/client.tsx")],
         target: "browser",
+        throw: false,
         outdir: join(stage, "assets"),
         splitting: true,
         minify: true,
@@ -52,6 +54,7 @@ export async function buildDocs(options: BuildOptions = {}): Promise<void> {
       Bun.build({
         entrypoints: [resolve(project, "scripts/render.tsx")],
         target: "bun",
+        throw: false,
         packages: "external",
         outdir: scratch,
         naming: "render.js",
@@ -59,9 +62,9 @@ export async function buildDocs(options: BuildOptions = {}): Promise<void> {
         plugins: [mdxPlugin],
       }),
       css.exited,
+      cssDiagnostics,
     ]);
     if (!client.success || !server.success || cssExit !== 0) {
-      const cssError = await new Response(css.stderr).text();
       throw new AggregateError(
         [...client.logs, ...server.logs, new Error(cssError)],
         "Documentation compilation failed",
