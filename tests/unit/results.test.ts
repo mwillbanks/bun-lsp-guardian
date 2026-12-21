@@ -319,6 +319,7 @@ test.each([
     expect(mixed.status).toBe(foreign ? "ERROR" : "FAIL");
     expect(mixed.outcomes.size).toBe(0);
     expect(mixed.identities).toBeUndefined();
+    expect(mixed.observed?.files).toEqual(foreign ? undefined : selected);
     expect(mixed.failures).toEqual([
       ...(foreign
         ? []
@@ -382,6 +383,7 @@ test.each([
       expect(await coordinator.verify({ kind: "status" })).toMatchObject({
         status: "FAIL",
         passingFiles: 0,
+        executedFiles: foreign ? [] : selected,
       });
       expect(await coordinator.verify(sibling)).toMatchObject({
         status: "PASS",

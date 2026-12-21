@@ -245,6 +245,23 @@ function inspect(files: string[], sources: Map<string, ts.SourceFile>) {
           );
         }
     }
+    function assign(target: ts.Expression, value: string) {
+      if (ts.isIdentifier(target)) names.set(target.text, value);
+      else if (ts.isObjectLiteralExpression(target)) {
+        for (const item of target.properties) {
+          if (
+            ts.isShorthandPropertyAssignment(item) &&
+            ts.isIdentifier(item.name)
+          )
+            assign(item.name, member(value, item.name.text));
+          else if (
+            ts.isPropertyAssignment(item) &&
+            (ts.isIdentifier(item.name) || ts.isStringLiteral(item.name))
+          )
+            assign(item.initializer, member(value, item.name.text));
+        }
+      }
+    }
     function exportBinding(name: ts.BindingName) {
       if (ts.isIdentifier(name)) {
         exported.set(name.text, names.get(name.text) ?? "local");
@@ -333,10 +350,9 @@ function inspect(files: string[], sources: Map<string, ts.SourceFile>) {
         );
       if (
         ts.isBinaryExpression(node) &&
-        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        ts.isIdentifier(node.left)
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken
       )
-        names.set(node.left.text, identity(node.right));
+        assign(node.left, identity(node.right));
       if (ts.isCallExpression(node)) loaderOrigin(node);
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         const name = identity(node.expression)

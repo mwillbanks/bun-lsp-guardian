@@ -1,5 +1,11 @@
 import { join } from "node:path";
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import {
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  readdirSync,
+} from "node:fs";
 import { planPairs } from "./schedule";
 import { runSession } from "./session";
 import { manifestFor } from "./pilot";
@@ -60,7 +66,11 @@ export async function study(runId: string, quota: string) {
 
   const manifestPath = join(dir, "manifest.json");
   if (existsSync(manifestPath)) requireStudyIdentity(manifestPath, [manifest]);
-  else save("manifest.json", manifest);
+  else {
+    if (readdirSync(dir).length)
+      throw Error("Missing manifest in populated study; use a new run ID");
+    save("manifest.json", manifest);
+  }
   // Validate all retained evidence before filling any gaps in the schedule.
   const pending = pairs.flatMap((pair) =>
     pair.order.flatMap((arm) => {

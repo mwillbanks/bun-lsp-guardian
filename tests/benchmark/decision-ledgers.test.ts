@@ -652,6 +652,14 @@ test("the full study validates retained rows and staged bundles before launching
   );
   expect(host.run).toHaveBeenCalledTimes(3);
   expect(readFileSync(manifest, "utf8")).toBe(original);
+
+  unlinkSync(manifest);
+  writeFileSync(bundle, "export default 'replacement';");
+  const remaining = readdirSync(directory).sort();
+  await expect(resume()).rejects.toThrow("Missing manifest");
+  expect(readdirSync(directory).sort()).toEqual(remaining);
+  expect(JSON.parse(readFileSync(retained, "utf8"))).toEqual(row);
+  expect(host.run).toHaveBeenCalledTimes(3);
 });
 
 test("matrix rejects tampered, stale or unreconciled measurements", async () => {

@@ -117,6 +117,13 @@ export async function runTests(
   };
   function finish(result: RunResult): RunResult {
     if (combined.failures.some((failure) => !failure.file)) {
+      const files = new Set(combined.observed?.files);
+      for (const [file, outcome] of combined.outcomes)
+        if (outcome !== "skipped") files.add(file);
+      result.observed = {
+        files: [...files],
+        identities: combined.identities,
+      };
       result.outcomes.clear();
       result.identities = undefined;
     }
@@ -174,9 +181,15 @@ export async function runTests(
       if (result.status === "FAIL") combined.status = "FAIL";
       for (const [file, outcome] of result.outcomes)
         combined.outcomes.set(file, outcome);
-      if (result.identities) {
+      if (result.observed) {
+        combined.observed ??= { files: [] };
+        for (const file of result.observed.files)
+          combined.observed.files.push(file);
+      }
+      const identities = result.observed?.identities ?? result.identities;
+      if (identities) {
         combined.identities ??= [];
-        for (const item of result.identities) combined.identities.push(item);
+        for (const item of identities) combined.identities.push(item);
       }
       if (result.report) reports.push(result.report);
     }

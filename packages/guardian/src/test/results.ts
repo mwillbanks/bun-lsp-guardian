@@ -36,6 +36,8 @@ export interface RunResult {
   runtimeChanged?: true;
   metrics?: RunnerMetrics[];
   identities?: Identity[];
+  // Current diagnostics only. Never use these observations as proof.
+  observed?: { files: string[]; identities?: Identity[] };
   status: "FAIL" | "ERROR" | "PASS";
   outcomes: Map<string, Outcome>;
   failures: Failure[];
@@ -86,7 +88,7 @@ export function classifyRun({
   let reason: string | undefined;
   try {
     if (!xml) throw Error("Missing JUnit report");
-    const { cases, suiteFailures, incomplete } = parseJUnit(xml);
+    const { cases, suiteFailures, synthetic, incomplete } = parseJUnit(xml);
     for (const message of suiteFailures)
       failures.push({
         file: "",
@@ -130,6 +132,23 @@ export function classifyRun({
       reason = "Incomplete JUnit report";
     }
     if (duplicate) return infrastructure(duplicate, failures);
+    if (!reason && suiteFailures.length) {
+      const files = new Set<string>();
+      for (const [file, outcome] of outcomes)
+        if (outcome !== "skipped") files.add(file);
+      for (const item of synthetic) {
+        const file = normalize(item.file);
+        if (!expected.has(file)) continue;
+        files.add(file);
+        identities?.push({ file, test: item.test, failed: true });
+      }
+      return {
+        status: "FAIL",
+        outcomes: new Map(),
+        failures,
+        observed: { files: [...files], identities },
+      };
+    }
   } catch (error) {
     return infrastructure(
       String(error) + ": " + (output?.slice(-4096) ?? ""),
@@ -137,8 +156,6 @@ export function classifyRun({
     );
   }
   if (reason) return infrastructure(reason, failures);
-  if (failures.some(({ file }) => !file))
-    return { status: "FAIL", outcomes: new Map(), failures };
   const missing = !expected.size || outcomes.size !== expected.size;
   const skipped = [...outcomes.values()].includes("skipped");
   if ((missing || skipped) && failures.length)

@@ -23,6 +23,7 @@ export function parseJUnit(xml: string) {
   }[] = [];
   const cases: TestCase[] = [];
   const suiteFailures: string[] = [];
+  const synthetic: TestCase[] = [];
   const observed = { tests: 0, failures: 0, errors: 0, skipped: 0 };
   let current: TestCase | undefined;
   let bunUnhandledError = false;
@@ -112,9 +113,10 @@ export function parseJUnit(xml: string) {
       observed.tests++;
       for (const key of caseFailures) observed[key]++;
       if (current.skipped) observed.skipped++;
-      if (bunUnhandledError && current.message)
+      if (bunUnhandledError && current.message) {
+        synthetic.push(current);
         suiteFailures.push(current.message);
-      else cases.push(current);
+      } else cases.push(current);
       current = undefined;
     }
     if (name === "testsuites" || name === "testsuite") {
@@ -129,5 +131,5 @@ export function parseJUnit(xml: string) {
     }
   });
   parser.write(xml).close();
-  return { cases, suiteFailures, incomplete };
+  return { cases, suiteFailures, synthetic, incomplete };
 }

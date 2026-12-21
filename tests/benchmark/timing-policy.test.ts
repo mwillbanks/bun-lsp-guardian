@@ -9,6 +9,8 @@ test("reject timer aliases, indirect imports and wall clocks", async () => {
   const cases = [
     'import {sleep as pause} from "bun"; pause(1);',
     'const {setTimeout:pause}=require("timers/promises"); pause(1);',
+    'let wait; ({setTimeout: wait} = require("node:timers/promises")); await wait(1);',
+    'let setTimeout; ({setTimeout} = require("node:timers")); setTimeout(fn, 1);',
     'import * as perf from "node:perf_hooks"; perf.performance.now();',
     'import {wait} from "./barrel"; wait();',
     'const {sleep}=await import("bun"); sleep(1);',
@@ -47,6 +49,8 @@ test("reject timer aliases, indirect imports and wall clocks", async () => {
         require(\`./standalone-helper\`);
         new Date(0); const clock={now:()=>0}; clock.now();
         function deterministic(setTimeout: () => void) { setTimeout(); }
+        let wait; ({setTimeout: wait} = require("node:timers"));
+        ({setTimeout: wait} = {setTimeout: () => {}}); wait();
         { const Date = {now:()=>0}; Date.now(); }
         function local() { function setInterval() {} setInterval(); }
       `,

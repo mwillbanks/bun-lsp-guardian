@@ -422,9 +422,11 @@ export class Coordinator {
           result?.failures.filter((f) => !this.failures.has(f.file)) ?? [],
         );
     const executedFiles = ran
-      ? [...(result?.outcomes ?? [])]
-          .filter(([, value]) => value !== "skipped")
-          .map(([file]) => file)
+      ? !stale && result?.observed
+        ? result.observed.files
+        : [...(result?.outcomes ?? [])]
+            .filter(([, value]) => value !== "skipped")
+            .map(([file]) => file)
       : [];
     const count = (outcome: Outcome) =>
       selected.filter((file) => this.outcomes.get(file) === outcome).length;
@@ -489,9 +491,9 @@ export class Coordinator {
       ...(process.env.GUARDIAN_EVIDENCE === "1" && !stale
         ? {
             selectedFiles: selected,
-            identities: selected.flatMap(
-              (file) => this.identities.get(file) ?? [],
-            ),
+            identities: selected
+              .flatMap((file) => this.identities.get(file) ?? [])
+              .concat(ran ? (result?.observed?.identities ?? []) : []),
           }
         : {}),
       passingFiles: [...this.outcomes.values()].filter(
