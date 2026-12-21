@@ -136,6 +136,8 @@ export function subscription(params: Fields) {
   }
 }
 
+const pathLimit = 512;
+
 type Entry = {
   cursor: string;
   timestamp: string;
@@ -185,6 +187,9 @@ export class Journal {
     const gap =
       rotated ||
       transition === "gap" ||
+      files.length > pathLimit ||
+      (Array.isArray(result.affectedFiles) &&
+        result.affectedFiles.length > pathLimit) ||
       (this.owner === ownerId && sequence !== this.sequence + 1);
     if (rotated && this.owner) {
       this.retired.add(this.owner);
@@ -220,11 +225,11 @@ export class Journal {
         .map((k) => [k, true]),
     );
     const affectedFiles = Array.isArray(result.affectedFiles)
-      ? result.affectedFiles.slice(0, 512)
+      ? result.affectedFiles.slice(0, pathLimit)
       : [];
     const entry: Entry = {
       data,
-      files: files.slice(0, 512),
+      files: files.slice(0, pathLimit),
       providers,
       affectedFiles,
       coverage: Boolean(result.coverage),

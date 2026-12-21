@@ -52,7 +52,19 @@ try {
   });
   const vocabulary = ".vale/styles/config/vocabularies/Guardian/accept.txt";
   copyFileSync(vocabulary, path(vocabulary));
-  writeFileSync(path("package.json"), '{\n  "private": true\n}\n');
+  writeFileSync(
+    path("package.json"),
+    JSON.stringify({
+      private: true,
+      scripts: { lint: "bun lint --no-script packages tests scripts" },
+    }),
+  );
+  const lintPath = "packages/with spaces.ts";
+  writeFileSync(path(lintPath), "export const clean = 1;\n");
+  const config = ".oxlintrc.json";
+  const rules = (severity: string) =>
+    JSON.stringify({ rules: { "no-debugger": severity } });
+  writeFileSync(path(config), rules("error"));
   writeFileSync(path("tsconfig.json"), '{ "include": ["sample.ts"] }\n');
   writeFileSync(path("sample.ts"), "export const x = 1;\n");
   writeFileSync(
@@ -90,6 +102,15 @@ try {
   git("add", "sample.ts", "sample.md");
   const unstaged = "export const x = ;\n";
   writeFileSync(path("sample.ts"), unstaged);
+  writeFileSync(path(lintPath), "debugger;\n");
+  git("add", lintPath);
+  writeFileSync(path(lintPath), "export const clean = 1;\n");
+  assert.match(
+    run(["bun", "scripts/hooks.ts", "staged"], false),
+    /no-debugger/,
+  );
+  git("add", lintPath);
+  writeFileSync(path(lintPath), "debugger;\n");
   const before = git("write-tree");
   assert.match(
     run(["git", "commit", "-m", "not conventional"], false),
@@ -155,6 +176,18 @@ try {
   );
   writeFileSync(path("sample.md"), "# Sample\n");
   git("add", "sample.md");
+  // The outgoing commit, not the working tree, supplies both inputs and config.
+  writeFileSync(path(config), rules("warn"));
+  git("add", lintPath, config);
+  git("commit", "--no-verify", "-m", "test: permit debugger warning");
+  range(head, "HEAD");
+  writeFileSync(path(config), rules("error"));
+  git("add", config);
+  git("commit", "--no-verify", "-m", "test: change only lint configuration");
+  writeFileSync(path(config), rules("warn"));
+  assert.match(range("HEAD~1", "HEAD", false), /no-debugger/);
+  assert.match(range("origin/HEAD", "HEAD", false), /no-debugger/);
+  git("rm", lintPath);
   git("mv", "sample.md", "renamed.md");
   git("rm", "--cached", "sample.ts");
   git(

@@ -1,3 +1,4 @@
+import { benchLintArgs } from "../generate";
 import { relative, resolve } from "node:path";
 import { coverage } from "../../guardian/src/test/coverage";
 import { execute, scriptedTurn, type Driver } from "./actors";
@@ -243,7 +244,7 @@ export async function replay(
             suites.push("./packages/p1/leaf0.test.ts");
           for (const args of [
             ["node_modules/.bin/tsc", "--noEmit"],
-            ["node_modules/.bin/oxlint", "."],
+            ["bun", ...benchLintArgs],
             [
               "bun",
               "test",
@@ -259,10 +260,14 @@ export async function replay(
           ]) {
             const start = performance.now();
             const { code } = await execute(args, fixture, signal, observer.env);
-            toolWait(args[0]!, performance.now() - start);
+            toolWait(
+              args[0] === "bun" ? "bun " + args[1] : args[0]!,
+              performance.now() - start,
+            );
             if (code !== 0) throw Error("Native check failed");
             if (
               args[0] === "bun" &&
+              args[1] === "test" &&
               scenario === "coverage" &&
               !completeNativeCoverage(
                 await Bun.file(resolve(fixture.cache, "lcov.info")).text(),

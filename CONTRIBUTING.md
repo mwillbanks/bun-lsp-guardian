@@ -25,6 +25,47 @@ Runtime lines and functions must each exceed 95% coverage.
 Use the Guardian qualification workflow to run benchmark controls manually.
 Forks retain scanner reports as artifacts without write access.
 
+## Compare native builds
+
+Run `bun run build --profile bytecode` for the release binary or `bun run build --profile aot` for the trimmed candidate.
+Use `--target bun-darwin-arm64` or the matching Linux or macOS architecture. The default is the host.
+Both builds use Bun 1.5 or later from PATH for tests and lint.
+AOT runs its embedded TypeScript provider with that Bun to load the project's matching TypeScript API.
+The executable ignores workspace dotenv and Bun startup hooks. The test process uses the project's normal settings.
+
+For example, on Apple Silicon run `bun run pack:check --output bin/guardian.tgz` and
+`bun tests/protocol/profiles.ts bun-darwin-arm64 darwin-arm64 bin/guardian.tgz`.
+Inspect `bin/profiles/darwin-arm64` for compiler reports and same-host measurements.
+Compare cold and warm checks, startup through discovery, repeated discovery, four concurrent requests, reuse and bridge peak RSS.
+Treat compiler ranks as investigation leads, not measured function times. Only bytecode enters release checksums.
+
+## Qualify local agents and roll back
+
+After packaging and building each profile, run `bun run qualify:hosts` for bytecode.
+Repeat with `--profile aot-untrimmed` and `--profile aot`.
+The opt-in gate uses disposable client homes, a temporary consumer and a loopback response fixture.
+It does not use a model or existing credentials. Missing clients report `unverified`.
+Compare failures per attempted operation in the JSON output. A tool and its envelope count once.
+Exclude cancellations and keep unknown client labels.
+
+On December 21, 2026, the macOS arm64 run recorded these results **per profile** across all three builds:
+
+| Local client        | MCP version | Failures / attempts | Observed behavior                                                                            |
+| ------------------- | ----------- | ------------------- | -------------------------------------------------------------------------------------------- |
+| Codex 0.179.0       | 2026-07-28  | 0 / 10              | Discovery, templates, affected status, details and workspace status                          |
+| Claude Code 2.1.353 | 2026-07-28  | 0 / 2               | Discovery and tool listing                                                                   |
+| Grok 1.0.98         | 2025-11-25  | 0 / 2               | Initialization and tool listing under the Guardian registration.                             |
+| OpenCode 2.5.1      | 2026-07-28  | 0 / 2               | Discovery and tool listing. The plugin also delivered a scoped receipt to the local fixture. |
+
+The native distribution gate separately replays cancellation, concurrent clients and reconnects with controlled peers.
+These checks do not verify hosted clients, ChatGPT connectors or model behavior.
+
+Keep the last known-good archive, checksum and client configuration before switching builds.
+Withhold AOT on any parity failure and use the verified bytecode executable.
+If lint or evidence semantics regress, roll back the complete migration in an authorized change.
+Restore the matching configuration, restart clients and discard incompatible receipts.
+Require a fresh workspace result with all required providers. Never disable a failing provider to obtain a pass.
+
 ## Prepare a release
 
 Run the Release workflow manually with publication off.
@@ -48,6 +89,9 @@ Allow Actions to create pull requests. Review each automated version and changel
 Add matching bullets under `[Unreleased]` in `packages/guardian/CHANGELOG.md` and `apps/docs/content/releases.md` on main.
 Run `bun scripts/release-notes.ts check` before submitting changes.
 Release Please stamps both sections and regenerates the lockfile with Bun. Review the date and reject unrelated changes.
+The release workflow tests the packaged server on Linux AMD64 and ARM64 before publishing the versioned GHCR image.
+On first publication, set the `bun-lsp-guardian` container package visibility to public in GitHub Packages.
+The workflow checks anonymous access before npm publication. Retry the manifest job after changing visibility.
 After npm publication, the workflow uploads assets and publishes the draft with the tagged changelog notes.
 Run Release from the release tag with publication off to verify tagged source and notes without publishing.
 Merging a release pull request triggers qualification and release on main.

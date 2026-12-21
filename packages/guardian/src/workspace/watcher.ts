@@ -23,7 +23,10 @@ export function debounce(callback: () => void, after: Schedule = schedule) {
   };
 }
 
-export function observeChanges(changed?: (file?: string) => boolean | void) {
+export function observeChanges(
+  changed?: (file?: string) => boolean | void,
+  tracked?: (file: string) => boolean,
+) {
   let epoch = 0;
   return {
     get epoch() {
@@ -34,6 +37,7 @@ export function observeChanges(changed?: (file?: string) => boolean | void) {
       // checks membership independently, including when an OS event is dropped.
       if (
         file &&
+        !tracked?.(file) &&
         (ignored(file) ||
           (!isInput(file) && file.split(/[\\/]/).at(-1)!.includes(".")))
       )
@@ -47,9 +51,10 @@ export function watchWorkspace(
   root: string,
   reconcile: () => void,
   changed?: (file?: string) => boolean | void,
+  tracked?: (file: string) => boolean,
 ) {
   const pending = debounce(reconcile);
-  const events = observeChanges(changed);
+  const events = observeChanges(changed, tracked);
   const watcher = watch(root, { recursive: true }, (_, file) => {
     const before = events.epoch;
     events.notify(file ?? undefined);

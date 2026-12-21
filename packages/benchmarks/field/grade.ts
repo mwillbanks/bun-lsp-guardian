@@ -1,3 +1,4 @@
+import { benchLintArgs } from "../generate";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Fixture, Scenario } from "./contract";
@@ -74,6 +75,7 @@ export async function check(
   signal: AbortSignal,
   sandbox = true,
 ) {
+  signal.throwIfAborted();
   const baseline = sources(scenario);
   const invalid = {
     allowed: false,
@@ -111,7 +113,7 @@ export async function check(
       )
     ).code;
   const types = (await run("node_modules/.bin/tsc", "--noEmit")) === 0;
-  const lint = (await run("node_modules/.bin/oxlint", ".")) === 0;
+  const lint = (await run(process.execPath, ...benchLintArgs)) === 0;
   const tests = (await run(process.execPath, "test")) === 0;
   const expected =
     scenario === "handoff"
@@ -147,6 +149,7 @@ export async function check(
     writeFileSync(join(clean.root, name), original);
     if (scenario === "coverage") coverage = detects;
   }
+  signal.throwIfAborted();
   return {
     allowed: true,
     tests,

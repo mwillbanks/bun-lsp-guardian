@@ -39,6 +39,101 @@ test("passive observers share one pull and detach independently", async () => {
   expect(b).toHaveLength(2);
 });
 
+test("a replacement worker restarts ordering without replaying late evidence", async () => {
+  const started = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<{ status: string; generation: number }>();
+  const owner = new Interests("owner");
+  const queue = new VerificationQueue(async () => {
+    started.resolve();
+    return reply.promise;
+  }, owner);
+  const client = new AbortController();
+  const events: unknown[] = [];
+  await queue.subscribe(
+    (event) =>
+      events.push([event.sequence, event.transition, event.generation]),
+    client.signal,
+  );
+  const report = (generation: number, status: string) =>
+    owner.publish({ files: ["a.ts"], result: { generation, status } });
+  report(10, "PASS");
+  const pending = queue.request("bunTest/status", {}, client.signal);
+  await started.promise;
+  owner.disconnect();
+  report(1, "FAIL");
+  reply.resolve({ generation: 11, status: "PASS" });
+  await pending;
+  report(0, "PASS");
+  owner.invalidate("a.ts");
+  client.abort();
+  expect(events).toEqual([
+    [1, "pass", 10],
+    [2, "gap", undefined],
+    [3, "failure", 1],
+    [4, "invalidated", 1],
+  ]);
+});
+
+test("a failed joining client does not strand existing watches", async () => {
+  const shared = Promise.withResolvers<void>();
+  const recovered = Promise.withResolvers<void>();
+  let attempts = 0;
+  const owner = new Interests("owner", async () => {
+    attempts++;
+    if (attempts === 2) await shared.promise;
+    if (attempts === 3) recovered.resolve();
+  });
+  const queue = new VerificationQueue(async () => ({}), owner);
+  const original = new AbortController();
+  const joining = new AbortController();
+  await queue.subscribe(() => {}, original.signal, {});
+  owner.disconnect();
+  const pending = queue.subscribe(() => {}, joining.signal, {});
+  expect(attempts).toBe(2);
+  shared.reject(Error("preparation failed"));
+  await expect(pending).rejects.toThrow("preparation failed");
+  await recovered.promise;
+  expect(attempts).toBe(3);
+  joining.abort();
+  original.abort();
+});
+
+test("active clients share recovery until the last watch leaves", async () => {
+  const attempts: AbortSignal[] = [];
+  const rearming = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const owner = new Interests("owner", async (signal) => {
+    attempts.push(signal);
+    if (attempts.length === 2) {
+      rearming.resolve();
+      await release.promise;
+    }
+  });
+  const queue = new VerificationQueue(async () => ({}), owner);
+  const passive = new AbortController();
+  const a = new AbortController();
+  const b = new AbortController();
+  await queue.subscribe(() => {}, passive.signal);
+  owner.disconnect();
+  expect(attempts).toHaveLength(0);
+  await Promise.all(
+    [a, b].map((client) => queue.subscribe(() => {}, client.signal, {})),
+  );
+  expect(attempts).toHaveLength(1);
+  owner.disconnect();
+  await rearming.promise;
+  expect(attempts).toHaveLength(2);
+  a.abort();
+  expect(attempts[1]!.aborted).toBe(false);
+  b.abort();
+  expect(attempts[1]!.aborted).toBe(true);
+  release.resolve();
+  owner.disconnect();
+  await release.promise;
+  expect(attempts).toHaveLength(2);
+  passive.abort();
+});
+
 test("material changes suppress repeated passes and fence late generations", () => {
   const interests = new Interests("owner");
   const changes: unknown[] = [];
@@ -91,7 +186,7 @@ test("active overlapping filters coalesce saves and retain remaining consumers",
   );
   auto.enroll(owner, { patterns: ["src/**"] }, first.signal);
   auto.enroll(owner, { patterns: ["**/*.ts"] }, second.signal);
-  owner.invalidate("docs/a.md");
+  for (let i = 0; i < 256; i++) owner.invalidate(`docs/${i}.md`);
   expect(scheduled.size).toBe(0);
   owner.invalidate("src/a.ts");
   owner.invalidate("src/b.ts");

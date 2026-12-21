@@ -20,7 +20,7 @@
     "prepack": "bun run build"
   },
   "dependencies": {
-    "@opencode/plugin": "2.5.1",
+    "@opencode/plugin": "2.6.6",
     "gpt-tokenizer": "4.1.2"
   }
 }

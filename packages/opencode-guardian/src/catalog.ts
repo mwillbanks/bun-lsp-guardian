@@ -1,10 +1,36 @@
-const hints = {
-  get_status:
-    "get_status({scope:'affected',files:[...],brief:true}) or omit scope and files for workspace",
-  get_details: "get_details({id}) historical only",
-  get_coverage: "get_coverage({files?})",
-  force_run: "force_run({files?}) intentional rerun only",
-};
+function hint(name: string, signature: string) {
+  // OpenCode renders negotiated input properties in the search signature.
+  const input = signature.slice(signature.indexOf("(") + 1).split("):", 1)[0]!;
+  const keys = new Set<string>();
+  for (const match of input.matchAll(/(?:^|[{,;])\s*(["']?)(\w+)\1\??\s*:/g))
+    keys.add(match[2]!);
+  const supports = (key: string) => keys.has(key);
+  if (name === "get_status") {
+    const format = supports("brief")
+      ? "brief:true"
+      : supports("compact")
+        ? "compact:true"
+        : "";
+    if (!supports("files"))
+      return "get_status(" + (format ? "{" + format + "}" : "") + ")";
+    const args = [
+      ...(supports("scope") ? ["scope:'affected'"] : []),
+      "files:[...]",
+      ...(format ? [format] : []),
+    ];
+    return (
+      "get_status({" +
+      args.join(",") +
+      "}) or omit scope and files for workspace"
+    );
+  }
+  if (name === "get_details" && supports("id"))
+    return "get_details({id}) historical only";
+  const args = supports("files") ? "{files?}" : "";
+  if (name === "get_coverage") return "get_coverage(" + args + ")";
+  if (name === "force_run")
+    return "force_run(" + args + ") intentional rerun only";
+}
 // Keep unrelated results, partial catalogs and errors verbatim.
 export function projectCatalog(text: string) {
   if (!text.includes("tools.guardian.")) return text;
@@ -21,19 +47,21 @@ export function projectCatalog(text: string) {
       return text;
     const lines: string[] = [];
     for (const item of page.items) {
-      const key = String(item.path).slice(
-        "tools.guardian.".length,
-      ) as keyof typeof hints;
       if (
-        !Object.hasOwn(hints, key) ||
-        item.path !== "tools.guardian." + key ||
+        typeof item.path !== "string" ||
+        !item.path.startsWith("tools.guardian.") ||
         typeof item.signature !== "string" ||
         !item.signature.startsWith(item.path + "(") ||
         typeof item.description !== "string" ||
         "error" in item
       )
         return text;
-      lines.push(hints[key]);
+      const example = hint(
+        item.path.slice("tools.guardian.".length),
+        item.signature,
+      );
+      if (!example) return text;
+      lines.push(example);
     }
     return "tools.guardian: " + lines.join("; ");
   } catch {

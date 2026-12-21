@@ -1,6 +1,6 @@
 # Agent Verification Rules
 
-- **Never** execute `bun test`, `tsc`, `tsrs`, or `oxlint` via bash/shell tools.
+- **Never** execute `bun test`, `tsc`, `tsrs`, `bun lint`, or `oxlint` via bash/shell tools. Guardian runs the built-in Bun linter without invoking package scripts.
 - Guardian replaces gate-runner here. Do not start a second watcher, sidecar database or parallel validation service.
 - Finish related edits before verification. Check early only when feedback changes the next decision or a project gate requires it.
 - Reuse verified evidence only for current matching requirements and scope. Do not poll, reconfirm, or discover tools or skills routinely.

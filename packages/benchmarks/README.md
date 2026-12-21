@@ -14,8 +14,9 @@ Matrix 3 rotates four treatments across seven scenarios: 28 teams and 112 role a
 
 Each team gets a disposable checkout, a tool cache and four roles: editor, reviewer, verifier and signoff.
 The simulation tests the runner and independent grader. Its scripted checks
-are not evidence of agent behavior. The grader runs outside agent time and
-does not contribute to duplicate counts.
+are not evidence of agent behavior. Agent time ends at completed signoff.
+The independent grader gets a fresh `sessionMs` budget and stops on caller
+cancellation. It does not contribute to duplicate counts.
 
 Use OpenCode 2.5.1 with an existing OpenAI OAuth connection. The harness
 does not accept API keys. It uses standalone sessions with disposable homes
@@ -89,7 +90,7 @@ all seven valid pairs and the projected cost before any full run.
 
 Run `bun run build`, then `bun run benchmark launch`. Use `--smoke` for 50 suites and one measured edit only.
 
-The command packs Guardian and installs the archive with pinned tools outside the checkout. Three separate fixtures share those tools. Each starts with 2,000 suites. Startup includes the first full check but not installation or compilation. The packed and native clients stay open. The CLI starts Bun, full Oxlint and incremental TypeScript in parallel. It knows which test to run.
+The command packs Guardian and installs the archive with pinned tools outside the checkout. Three separate fixtures share those tools. Each starts with 2,000 suites. Startup includes the first full check but not installation or compilation. The packed and native clients stay open. The CLI starts Bun, full Bun lint and incremental TypeScript in parallel. It knows which test to run.
 
 Each mode gets five warmups and 30 measured edits to the same leaf. The first mode rotates each round. Timing starts before the write and includes result checks. The harness rejects failures and unexpected suite selection. The JSON report includes raw milliseconds, nearest-rank percentiles and SHA-256 hashes. These passing edits do not measure developer productivity.
 
@@ -141,7 +142,7 @@ Use `GUARDIAN_SHARED=1 bun run benchmark large 30 --controls --serial --label=ts
 Build the native binaries first. Run from the repository root on macOS or Linux.
 
 - `bun run benchmark team` uses four deterministic MCP clients without credentials. CI archives this control separately.
-- `GUARDIAN_BENCH_MODEL=gpt-6.3-astra bun run benchmark team --actor` requires an authenticated Codex CLI and consumes model quota. Each ephemeral read-only client has a 90-second limit. The CLI disables shell execution, web search, apps, plugins, computer use, image tools, code mode and subagents before launch. A benchmark-only relay accepts only compact affected status for the specified leaf and exact detail lookups. It rejects other requests before forwarding them to a native bridge. The parent and relay use the same explicit Bun and Node search path. Keep Node installed for the Oxlint launcher. The harness rejects unexpected commands, edits, invalid status scopes and incorrect model replies. It applies only the canonical repair, never model-generated code.
+- `GUARDIAN_BENCH_MODEL=gpt-6.3-astra bun run benchmark team --actor` requires an authenticated Codex CLI and consumes model quota. Each ephemeral read-only client has a 90-second limit. The CLI disables shell execution, web search, apps, plugins, computer use, image tools, code mode and subagents before launch. A benchmark-only relay accepts only compact affected status for the specified leaf and exact detail lookups. It rejects other requests before forwarding them to a native bridge. The parent and relay use the same explicit Bun search path. The harness rejects unexpected commands, edits, invalid status scopes and incorrect model replies. It applies only the canonical repair, never model-generated code.
 
 Capture stdout as one JSON record. Do not pool the two modes. Both launch concurrent independent checks of a broken leaf. A third client verifies the saved repair. The fourth retrieves owner-held details (control) or evaluates the handoff (actor). A live parent remains connected across all four roles, including pauses beyond the idle timeout. Its separate detail lookup checks owner and revision continuity after signoff. This audit is counted in `parentDetailLookups`, not actor requests. A separate full native grade has no access to Guardian verdicts. Missing evidence, duplicate execution, incorrect revision transitions and failed grades fail the run.
 
@@ -156,6 +157,10 @@ The CLI resource measurements sum direct-child CPU and report maximum individual
 Before changing Guardian, build the baseline with `bun run build --outdir ./bin/workstream-base`. Preserve its digest, configuration, adapter and instructions. Build the candidate with `bun run build` and the adapter with `bun run --cwd packages/opencode-guardian build`. Run from the repository root.
 
 Use a fresh private run ID and a reviewed pilot configuration. Run `bun run benchmark field pilot --seed 42 --config <config-path>`. Inspect the four leaf teams before continuing. Use `bun run benchmark field report --matrix <run-id>` for the decision report. Never replace timed-out teams with better attempts.
+
+The canary and its continuation require the same built OpenCode adapter. A source-only matrix manifest cannot resume. Keep the earlier evidence and use a new private run ID after changing the adapter.
+
+Full studies check every saved team against the schedule before launching another team. A mismatched or unattributed row stops the run. Retain the evidence. Recognized timeouts and missing results remain incomplete and do not enter paired comparisons.
 
 Version 3 compares native commands (A), frozen Guardian (B), shorter results and discovery (C), and workstream checkpoints with external acceptance (D). Compare matched successes separately from all attempts. Missing usage remains unknown. Do not apply these labels to older runs.
 

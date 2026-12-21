@@ -21,17 +21,17 @@ export const disabled = [
   "sleep_tool",
 ].flatMap((feature) => ["--disable", feature]);
 
-// Resolve the Oxlint launcher once outside Codex's transient command shims.
+// Keep Bun available outside Codex's transient command shims.
 export function teamPath() {
-  const node = Bun.which("node");
-  if (!node) throw Error("Node is required for the Oxlint launcher");
-  return [dirname(process.execPath), dirname(node), "/usr/bin", "/bin"].join(
-    ":",
-  );
+  return [dirname(process.execPath), "/usr/bin", "/bin"].join(":");
 }
 
-export function teamClient(root: string, path = teamPath()) {
-  return connect(root, [resolve(import.meta.dir, "../../bin/mcp-lsp-bridge")], {
+export function teamClient(
+  root: string,
+  path = teamPath(),
+  bridge = resolve(import.meta.dir, "../../bin/mcp-lsp-bridge"),
+) {
+  return connect(root, [bridge], {
     PATH: path,
     GUARDIAN_SHARED: "1",
     GUARDIAN_PROFILE: "1",
@@ -89,9 +89,12 @@ const tools = [
   },
 ];
 
-if (import.meta.main) {
-  const client = await teamClient(process.cwd(), process.argv[2]);
-  const input = createInterface({ input: process.stdin });
+export async function relayTeam(
+  client: Pick<Awaited<ReturnType<typeof teamClient>>, "call" | "close">,
+  source: NodeJS.ReadableStream = process.stdin,
+  write: (line: string) => void = console.log,
+) {
+  const input = createInterface({ input: source });
   try {
     for await (const line of input) {
       const request = JSON.parse(line);
@@ -115,9 +118,9 @@ if (import.meta.main) {
           const value = await client.call(name, args);
           result = { content: [{ type: "text", text: JSON.stringify(value) }] };
         } else throw Error("Unsupported method");
-        console.log(JSON.stringify({ ...envelope, result }));
+        write(JSON.stringify({ ...envelope, result }));
       } catch {
-        console.log(
+        write(
           JSON.stringify({
             ...envelope,
             error: { code: -32602, message: "Rejected team call" },
@@ -130,3 +133,6 @@ if (import.meta.main) {
     await client.close();
   }
 }
+
+if (import.meta.main)
+  await relayTeam(await teamClient(process.cwd(), process.argv[2]));

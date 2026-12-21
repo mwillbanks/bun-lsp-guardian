@@ -12,7 +12,8 @@ export const isTest = (file: string) =>
   /[._](test|spec)\.[cm]?[jt]sx?$/.test(file);
 export const isCode = (file: string) => /\.[cm]?[jt]sx?$/.test(file);
 export const isConfig = (file: string) =>
-  /(?:^|\/)(?:package\.json|bun\.lockb?|bunfig\.toml|.*config.*\.[cm]?[jt]s(?:on)?|.*(?:preload|setup).*|\.env.*|.*\.snap)$/.test(
+  !/\.(?:md|mdx)$/i.test(file) &&
+  /(?:^|\/)(?:package\.json|bun\.lockb?|bunfig\.toml|\.(?:gitignore|eslintignore|eslintrc(?:\.\w+)?|oxlintrc\.jsonc?)|.*config.*\.[cm]?[jt]s(?:on)?|.*(?:preload|setup).*|\.env.*|.*\.snap)$/.test(
     file,
   );
 const ignore = new Set([
@@ -26,12 +27,17 @@ const ignore = new Set([
   ".bun-test-lsp",
   ".ast-mcp",
 ]);
+const benchmarkOutput = ["bin", "benchmarks"];
+export const lintExclusions = [
+  ...Array.from(ignore, (name) => "**/" + name + "/**"),
+  benchmarkOutput.join("/") + "/**",
+];
 export const ignored = (name: string) => {
   const parts = name.split(/[\\/]/);
-  // Discover root CLI sources without descending into binary and benchmark output.
-  if (parts[0] === "bin" && parts.length > 1)
-    return parts.length > 2 || !isCode(name);
-  return parts.some((segment) => ignore.has(segment));
+  return (
+    benchmarkOutput.every((name, index) => parts[index] === name) ||
+    parts.some((segment) => ignore.has(segment))
+  );
 };
 
 export function canonical(root: string, path: string) {
@@ -48,6 +54,20 @@ export function canonical(root: string, path: string) {
   return relative(root, target).replaceAll("\\", "/");
 }
 
+export const outside = (file: string) =>
+  !file ||
+  file === ".." ||
+  file.startsWith("../") ||
+  isAbsolute(file) ||
+  /^[a-z]:/i.test(file);
+
+export function skippedTarget(root: string, file: string) {
+  if (outside(file) || (!ignored(file) && isInput(file))) return;
+  if (!statSync(resolve(root, file), { throwIfNoEntry: false })?.isFile())
+    return;
+  return ignored(file) ? "ignored" : "non-input";
+}
+
 export const isInput = (file: string) =>
   isCode(file) ||
   isConfig(file) ||
@@ -59,6 +79,7 @@ export interface Snapshot {
   tests: string[];
   sources?: ReadonlyMap<string, string>;
   links?: ReadonlyMap<string, string>;
+  probes?: ReadonlyMap<string, string>;
 }
 
 export function snapshot(root: string): Snapshot {
@@ -162,7 +183,14 @@ function collectLinks(
       throw Error("Untracked symlink input: " + path);
     }
     const target = link.target;
-    if (!link.directory && !isInput(path) && !isInput(target)) continue;
+    if (!link.directory && !isInput(path) && !isInput(target)) {
+      // An imported asset can be redirected without touching either endpoint.
+      if (!outside(target) && !ignored(target)) {
+        links.set(path, target);
+        identities?.set(path, link.identity);
+      }
+      continue;
+    }
     if (
       isAbsolute(target) ||
       target === ".." ||
@@ -197,11 +225,21 @@ export function includeGenerated(
   if (!paths.size) return base;
   const files = new Map(base.files);
   const sources = new Map(base.sources);
+  const probes = new Map<string, string>();
   for (const file of [...paths].sort()) {
     try {
-      if (canonical(root, file) !== file)
+      if (outside(file) || canonical(root, file) !== file)
         throw Error("Redirected generated input: " + file);
-      const bytes = readFileSync(resolve(root, file));
+      const path = resolve(root, file);
+      // A formerly absent specifier may become a directory. Only regular
+      // files contribute bytes; directory members resolve through the graph.
+      const before = statSync(path, { bigint: true });
+      if (!before.isFile()) continue;
+      const key = metadataKey(before);
+      const bytes = readFileSync(path);
+      if (metadataKey(statSync(path, { bigint: true })) !== key)
+        throw Error("Workspace changed while reading " + file);
+      probes.set(file, key);
       files.set(file, Bun.SHA256.hash(bytes, "hex"));
       if (isCode(file) || isConfig(file))
         sources.set(file, bytes.toString("utf8"));
@@ -217,6 +255,7 @@ export function includeGenerated(
   return {
     ...base,
     files,
+    probes,
     sources,
     fingerprint: fingerprint(files, base.links ?? new Map()),
   };
@@ -239,7 +278,7 @@ export function createInventory(
   };
   return {
     metrics,
-    changedSinceScan(file?: string) {
+    changedSinceScan(file?: string, probes?: ReadonlyMap<string, string>) {
       if (file === undefined || invalid) return true;
       const alias = relative(root, resolve(root, file)).replaceAll("\\", "/");
       if (aliases.has(alias)) {
@@ -252,12 +291,11 @@ export function createInventory(
           )
             return true;
           if (target.directory) return false;
-          const previous = cache.get(target.target),
+          const previous =
+              cache.get(target.target)?.metadata ?? probes?.get(target.target),
             current = stat(target.target);
           return (
-            !previous ||
-            !precise(current) ||
-            previous.metadata !== metadataKey(current)
+            !previous || !precise(current) || previous !== metadataKey(current)
           );
         } catch {
           return true;
@@ -265,13 +303,11 @@ export function createInventory(
       }
       const id = canonical(root, file);
       if (dirty.has(id)) return true;
-      const previous = cache.get(id);
+      const previous = cache.get(id)?.metadata ?? probes?.get(id);
       try {
         const current = stat(id);
         return (
-          !previous ||
-          !precise(current) ||
-          previous.metadata !== metadataKey(current)
+          !previous || !precise(current) || previous !== metadataKey(current)
         );
       } catch (error) {
         return !(

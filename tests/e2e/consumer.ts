@@ -8,6 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { strict as assert } from "node:assert";
+import { devDependencies } from "../../package.json";
 
 export const api = "apps/api/index.ts";
 export const core = "packages/core/index.ts";
@@ -44,12 +45,12 @@ export async function createConsumer() {
       "package.json",
       JSON.stringify({
         name: "guardian-fixture",
+        scripts: { lint: "exit 97" },
         private: true,
         workspaces: ["apps/*", "packages/*"],
         devDependencies: {
-          "@types/bun": "1.4.5",
-          typescript: "7.0.2",
-          oxlint: "1.98.0",
+          "@types/bun": devDependencies["@types/bun"],
+          typescript: devDependencies.typescript,
         },
       }),
     );

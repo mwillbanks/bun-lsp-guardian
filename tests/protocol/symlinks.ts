@@ -89,10 +89,15 @@ for (const command of [
       symlinkSync(target, join(root, name), kind);
       assert.throws(() => inventory.scan(), /symlink input/);
       assert.throws(() => snapshot(root), /symlink input/);
-      const unsafe = await client
-        .call("get_status")
-        .catch(() => ({ status: "ERROR" }));
-      assert.notEqual(unsafe.status, "PASS");
+      const unsafe = await client.call("get_status");
+      assert.equal(unsafe.status, "UNAVAILABLE");
+      assert.equal(unsafe.verifiedGeneration, null);
+      assert.deepEqual(unsafe.executedFiles, []);
+      assert.equal(typeof unsafe.reason, "string");
+      assert.ok(
+        String(unsafe.reason).includes("symlink input: " + name),
+        String(unsafe.reason),
+      );
       unlinkSync(join(root, name));
     }
     assert.equal((await client.call("get_status")).status, "PASS");

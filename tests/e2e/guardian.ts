@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
-import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compare } from "../integration/audit";
 import { connect } from "../integration/mcp-client";
@@ -278,19 +279,53 @@ try {
   } finally {
     await client.close();
   }
-  const lint = join(root, "node_modules/.bin/oxlint");
-  renameSync(lint, lint + "-absent");
+  assert.equal(existsSync(join(root, "node_modules/.bin/oxlint")), false);
+  // Copy only the JS client. Never rename the native package in Bun's shared cache.
+  const tools = mkdtempSync(join(tmpdir(), "guardian-missing-native-"));
+  try {
+    cpSync(
+      join(root, "node_modules/typescript"),
+      join(tools, "node_modules/typescript"),
+      { recursive: true, dereference: true },
+    );
+    const missingNative = await connect(root, command, {
+      ...process.env,
+      GUARDIAN_TOOL_ROOT: tools,
+    });
+    try {
+      const unavailable = await missingNative.call("get_status");
+      assert.equal(
+        unavailable.providers.types.state,
+        "UNAVAILABLE",
+        JSON.stringify(unavailable),
+      );
+      assert.equal(unavailable.providers.lint.state, "PASS");
+      assert.equal(unavailable.verifiedGeneration, null);
+    } finally {
+      await missingNative.close();
+    }
+  } finally {
+    rmSync(tools, { recursive: true, force: true });
+  }
+  const config = ".oxlintrc.json";
+  const original = readFileSync(join(root, config), "utf8");
   const restarted = await connect(root, command);
   try {
-    const unavailable = await restarted.call("get_status");
-    assert.equal(
-      unavailable.status,
-      "UNAVAILABLE",
-      JSON.stringify(unavailable),
-    );
-    assert.equal(unavailable.verifiedGeneration, null);
-    renameSync(lint + "-absent", lint);
-    const repaired = await restarted.call("force_run");
+    for (const bad of [
+      "{broken",
+      JSON.stringify({ ignorePatterns: ["**/*"] }),
+    ]) {
+      put(root, config, bad);
+      const unavailable = await restarted.call("get_status");
+      assert.equal(
+        unavailable.providers.lint.state,
+        "UNAVAILABLE",
+        JSON.stringify(unavailable),
+      );
+      assert.equal(unavailable.verifiedGeneration, null);
+    }
+    put(root, config, original);
+    const repaired = await restarted.call("get_status");
     assert.equal(repaired.status, "PASS", JSON.stringify(repaired));
   } finally {
     await restarted.close();

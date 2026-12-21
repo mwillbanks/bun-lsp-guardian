@@ -2,7 +2,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isBuiltin } from "node:module";
 import { resolver } from "./resolver";
-import { isCode, isConfig, type Snapshot } from "./inventory";
+import {
+  createInventory,
+  includeGenerated,
+  isCode,
+  isConfig,
+  outside,
+  type Snapshot,
+} from "./inventory";
 
 export interface Graph {
   edges: Map<string, string[]>;
@@ -15,21 +22,37 @@ export interface ChangeSet {
   tests: string[];
 }
 export function affected({ changes, previous, next, tests }: ChangeSet) {
-  if (changes.some(isConfig))
-    return { ids: tests, reason: "configuration or shared setup" };
+  const config = changes.find(isConfig);
+  if (config)
+    return { ids: tests, reason: "configuration or shared setup: " + config };
   const consumers = new Set(changes);
-  if (changes.length) {
-    for (const graph of [previous, next])
-      for (const id of graph?.uncertain ?? []) consumers.add(id);
-    for (const id of consumers) {
+  function expand(queue: Set<string>) {
+    for (const id of queue)
       for (const graph of [previous, next])
         for (const consumer of graph?.edges.get(id) ?? [])
-          consumers.add(consumer);
-    }
+          if (!consumers.has(consumer)) {
+            consumers.add(consumer);
+            queue.add(consumer);
+          }
   }
+  expand(consumers);
+  const fallback = new Set<string>();
+  if (changes.length)
+    for (const graph of [previous, next])
+      for (const id of graph?.uncertain ?? [])
+        if (!consumers.has(id)) {
+          consumers.add(id);
+          fallback.add(id);
+        }
+  expand(fallback);
+  const ids = tests.filter((id) => consumers.has(id));
+  const extra = ids.filter((id) => fallback.has(id)).length;
   return {
-    ids: tests.filter((id) => consumers.has(id)),
-    reason: "reverse dependencies",
+    ids,
+    reason: extra
+      ? "reverse dependencies + conservative fallback for uncertain imports: " +
+        extra
+      : "reverse dependencies",
   };
 }
 
@@ -45,12 +68,13 @@ export function index(root: string, snapshot: Snapshot): Graph {
     const source = snapshot.sources?.get(file) ?? readFileSync(path, "utf8");
     if (/\b(?:import|require)\s*\((?!\s*(?:"[^"]*"|'[^']*')\s*\))/.test(source))
       uncertain.add(file);
+    const targets = new Set<string>();
     try {
       for (const { path: spec } of transpiler.scanImports(source)) {
         if (isBuiltin(spec) || spec.startsWith("bun:") || spec === "bun")
           continue;
         try {
-          const target = lookup(path, spec);
+          const target = lookup(path, spec, targets);
           if (!target) {
             uncertain.add(file);
             continue;
@@ -59,15 +83,18 @@ export function index(root: string, snapshot: Snapshot): Graph {
             if (target.split("/").includes("node_modules")) continue;
             uncertain.add(file);
           }
-          const consumers = edges.get(target) ?? [];
-          consumers.push(file);
-          edges.set(target, consumers);
+          targets.add(target);
         } catch {
           uncertain.add(file);
         }
       }
     } catch {
       uncertain.add(file);
+    }
+    for (const target of targets) {
+      const consumers = edges.get(target) ?? [];
+      consumers.push(file);
+      edges.set(target, consumers);
     }
   }
   return { edges, uncertain };
@@ -166,7 +193,7 @@ export function createIndex(root: string) {
           continue;
         metrics.resolved++;
         try {
-          const target = resolution.lookup(resolve(root, file), spec);
+          const target = resolution.lookup(resolve(root, file), spec, targets);
           if (!target) {
             uncertain.add(file);
             continue;
@@ -194,4 +221,53 @@ export function createIndex(root: string) {
     return graph;
   };
   return Object.assign(build, { metrics });
+}
+
+// The owner, acceptance adapter and receipt consumers must hash the same
+// transitive inputs, including imported assets outside the base inventory.
+export function createEffectiveInventory(root: string) {
+  const inventory = createInventory(root);
+  const build = createIndex(root);
+  let tracked = new Set<string>();
+  let previous: { disk: Snapshot; graph: Graph } | undefined;
+  function reconcile() {
+    const base = inventory.scan();
+    let disk = includeGenerated(root, base, tracked);
+    const presentProbes = disk.probes;
+    if (previous && previous.disk.fingerprint === disk.fingerprint)
+      return { disk, graph: previous.graph, presentProbes };
+
+    // Rebuild from roots so detached cycles cannot affect the revision.
+    // Retain absent probes to detect recreation without indexing missing files.
+    const missing = [...tracked].filter((file) => !disk.files.has(file));
+    const generated = new Set<string>();
+    disk = base;
+    let graph = build(disk);
+    for (;;) {
+      const before = generated.size;
+      for (const file of graph.edges.keys()) {
+        if (
+          !base.files.has(file) &&
+          !outside(file) &&
+          !file
+            .split("/")
+            .some((part) => part === "node_modules" || part === ".git")
+        )
+          generated.add(file);
+      }
+      if (generated.size === before) break;
+      disk = includeGenerated(root, base, generated);
+      graph = build(disk);
+    }
+    tracked = new Set([...generated, ...missing]);
+    previous = { disk, graph };
+    return { disk, graph, presentProbes };
+  }
+  return {
+    reconcile,
+    scan: () => reconcile().disk,
+    tracks: (file: string) => tracked.has(file),
+    changedSinceScan: inventory.changedSinceScan,
+    invalidate: inventory.invalidate,
+  };
 }

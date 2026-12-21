@@ -7,7 +7,7 @@ description: Recover from missing providers, outdated results and selection erro
 
 ## A provider reports unavailable
 
-Check the working directory, `tsconfig.json`, local TypeScript 7 and Oxlint. Restore dependencies and restart all connected clients. Request workspace status. Do not disable a provider to obtain a pass.
+Check the working directory, `tsconfig.json`, local TypeScript 7 and Bun 1.5.0 on PATH. Check your lint configuration and ignore patterns. Bun must find at least one file to lint. Restore dependencies and restart all connected clients. Request workspace status. Do not disable a provider to obtain a pass.
 
 ## No tests match
 

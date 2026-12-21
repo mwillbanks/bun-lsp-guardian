@@ -5,9 +5,9 @@ description: Configure Guardian MCP and the Bun test LSP for Claude Code, Codex 
 
 # Guardian setup
 
-Launch the host from the consumer root containing tsconfig.json and package.json. Install Bun 1.4.5, TypeScript 7 and Oxlint there. Install Guardian globally with `bun install -g @mwillbanks/bun-lsp-guardian`. Keep Bun and Guardian on PATH. If needed, use the absolute path from `command -v guardian`. The server checks its working directory, not the package directory.
+Launch the host from the consumer root containing tsconfig.json and package.json. Install Bun 1.5.0 and TypeScript 7 there. Guardian uses `bun lint --no-script` from the consumer root. Install Guardian globally with `bun install -g @mwillbanks/bun-lsp-guardian`. Keep Bun and Guardian on PATH. If needed, use the absolute path from `command -v guardian`. The server checks its working directory, not the package directory.
 
-Preview registration with `guardian setup --client codex --dry-run`. Choose codex, claude or opencode. Apply without --dry-run, then run `guardian doctor`. Restart the client. Use either automatic registration or the manual examples below, not both.
+Preview registration with `guardian setup --client codex --dry-run`. Run `guardian clients` to find supported paths. Use `guardian setup --json` to list detected clients without changes. Select IDs with `--client cursor,grok` or use `--client all` for detected file targets. Use `grok-build` or `grok` to select the native Grok TOML registration. Docker uses the matching GHCR image: `guardian docker setup --profile ID --dry-run`. Mount only the intended trusted project. Apply without --dry-run, then run `guardian doctor`. Restart the client. Use either automatic registration or the manual examples below, not both.
 
 Claude Code project `.mcp.json`:
 

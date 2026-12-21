@@ -15,11 +15,12 @@
     "test": "bun test",
     "test:coverage": "bun scripts/coverage.ts",
     "qualify": "bun tests/e2e/guardian.ts",
+    "qualify:hosts": "bun tests/e2e/hosts.ts",
     "qualify:native": "bun tests/e2e/guardian.ts ./bin/mcp-lsp-bridge",
     "benchmark": "bun packages/benchmarks/run.ts",
     "reference": "bun tests/integration/reference.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint packages tests scripts",
+    "lint": "bun lint --no-script packages tests scripts",
     "pack:check": "bun scripts/pack-check.ts",
     "skills:check": "bun run intent maintainer validate packages/guardian/skills --check"
   },
@@ -32,16 +33,15 @@
   },
   "devDependencies": {
     "@mwillbanks/bun-lsp-guardian": "workspace:*",
-    "release-please": "17.12.0",
+    "release-please": "17.13.1",
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
     "@mwillbanks/bun-revet-scanner": "0.6.0",
-    "@types/bun": "1.4.5",
-    "oxlint": "1.98.0",
-    "typescript": "7.0.2",
+    "@types/bun": "1.5.0",
+    "typescript": "7.1.2",
     "@tanstack/intent": "0.5.7"
   },
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "workspaces": [
     "packages/*",
     "apps/*"

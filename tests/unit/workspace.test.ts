@@ -84,6 +84,7 @@ test("inventory reconciles metadata and membership without rereading unchanged i
 test("CLI inputs are discovered without scanning unrelated generated trees", () => {
   const f = memory();
   f.put("bin/cli.ts", "export {};");
+  f.put("bin/tools/cli.ts", "export {};");
   f.put("pkg/bin/cli.ts", "export {};");
   f.put("bin/mcp-lsp-bridge", "binary");
   f.put("bin/benchmarks/results.json", "{}");
@@ -100,9 +101,10 @@ test("CLI inputs are discovered without scanning unrelated generated trees", () 
   });
   expect([...inventory.scan().files.keys()]).toEqual([
     "bin/cli.ts",
+    "bin/tools/cli.ts",
     "pkg/bin/cli.ts",
   ]);
-  expect(visited).toEqual(["", "bin", "pkg", "pkg/bin"]);
+  expect(visited).toEqual(["", "bin", "bin/tools", "pkg", "pkg/bin"]);
 });
 
 test("coarse timestamps never reuse a content digest", () => {
@@ -207,6 +209,28 @@ test("observed ABA transitions advance the fence without scheduling ignored outp
   events.notify();
   expect(events.epoch).toBe(3);
   expect(paths.at(-1)).toBeUndefined();
+});
+
+test("only tracked assets and generated outputs bypass watcher exclusions", () => {
+  const f = memory();
+  f.put("docs/setup.md", "instructions");
+  f.put("docs/notes.md", "example");
+  expect(createInventory("/", f.io).scan().files.size).toBe(0);
+  const tracked = new Set(["dist/data.js", "docs/notes.md"]);
+  const events = observeChanges(undefined, (file) => tracked.has(file));
+  for (const file of ["dist/unused.js", "docs/setup.md", ...tracked])
+    events.notify(file);
+  expect(events.epoch).toBe(2);
+});
+
+test("delayed dependency events compare probe metadata before invalidation", () => {
+  const f = memory();
+  f.put("notes.md", "first");
+  const inventory = createInventory("/", f.io);
+  const probes = new Map([["notes.md", "1:1:5:1:1"]]);
+  expect(inventory.changedSinceScan("notes.md", probes)).toBe(false);
+  f.put("notes.md", "other", 2n);
+  expect(inventory.changedSinceScan("notes.md", probes)).toBe(true);
 });
 
 test("late events already reconciled do not advance the fence", () => {

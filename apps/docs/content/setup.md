@@ -5,7 +5,7 @@ description: Install Guardian and request your first workspace result.
 
 # Get started
 
-Use Bun 1.4.5 in a trusted checkout. Guardian runs project tests, preloads and tools.
+Use Bun 1.5.0 in a trusted checkout. Guardian runs project tests, preloads and tools.
 
 ## Install globally
 
@@ -15,7 +15,7 @@ Install Guardian once for all your projects:
 bun install -g @mwillbanks/bun-lsp-guardian
 ```
 
-Run `command -v guardian` to check the executable path. Keep Bun and Guardian on your client's PATH. Install TypeScript 7 and Oxlint in each project.
+Run `command -v guardian` to check the executable path. Keep Bun and Guardian on your client's PATH. Install TypeScript 7 in each project. Guardian runs `bun lint --no-script` in the project root. It reads your lint configuration without running the package script.
 
 ## Connect in five minutes
 
@@ -31,7 +31,7 @@ guardian setup --client codex
 guardian doctor
 ```
 
-Use `--client all` for all three clients. Add `--project` to configure only the current checkout. Choose either automatic or manual configuration, not both.
+In the next release, run `guardian clients` to see the catalog. Run `guardian setup` to select clients interactively. Use `guardian setup --json` for discovery without changes. Use `--client all` for detected file targets or choose `--client cursor,grok,codex`. Preview with `--dry-run`. Use the same selection for removal. See [client detection and Docker profiles](clients.md#discover-clients). Add `--project` to configure only the current checkout. Choose either automatic or manual configuration, not both.
 
 ## Migrate from direct commands
 

@@ -7,8 +7,32 @@ test("brief distinguishes a verified subset from the workspace", () => {
     status: "PASS",
     workspaceStatus: "UNVERIFIED",
     selected: 1,
+    pending: 17,
   });
-  expect(text).toBe("PASS · affected · 1 suite");
+  expect(text).toBe(
+    "PASS · affected · 1 suite · workspace UNVERIFIED · 17 pending",
+  );
+});
+test("brief retains type failures independently of pending test counts", () => {
+  const text = brief({
+    status: "FAIL",
+    scope: "affected",
+    workspaceStatus: "FAIL",
+    pending: 3,
+    id: "details",
+    diagnostics: [
+      {
+        file: "a.ts",
+        line: 8,
+        server: "typescript",
+        code: 2345,
+        message: "Argument type mismatch",
+      },
+    ],
+  });
+  expect(text).toContain("workspace FAIL · 3 pending");
+  expect(text).toContain("typescript 2345 Argument type mismatch");
+  expect(text).toEndWith("detail details");
 });
 test("brief bounds the first failure and includes its detail handle", () => {
   const text = brief({

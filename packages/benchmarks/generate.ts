@@ -8,6 +8,24 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+// Keep the independent control explicit. The parity test checks Guardian's scope.
+export const benchLintFlags = [
+  "--format=json",
+  ...[
+    "**/node_modules/**",
+    "**/.git/**",
+    "**/.next/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/coverage/**",
+    "**/.turbo/**",
+    "**/.bun-test-lsp/**",
+    "**/.ast-mcp/**",
+    "bin/benchmarks/**",
+  ].flatMap((pattern) => ["--ignore-pattern", pattern]),
+];
+export const benchLintArgs = ["lint", "--no-script", ...benchLintFlags, "."];
+
 export const sizes = {
   small: [5, 10],
   medium: [25, 20],
@@ -44,6 +62,8 @@ export function populate(
   mkdir: (dir: string) => void,
 ) {
   const [packages, suites] = sizes[size];
+  // Preserve historical rule severities and JSON format without a lint dependency.
+  write(".oxlintrc.json", "{}");
   write(
     "package.json",
     JSON.stringify({

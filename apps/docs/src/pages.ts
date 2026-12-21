@@ -3,7 +3,7 @@ export const site = {
   url: "https://mwillbanks.github.io/bun-lsp-guardian/",
   repository: "https://github.com/mwillbanks/bun-lsp-guardian",
   description:
-    "Bun LSP Guardian is a local MCP server that shares affected Bun tests, TypeScript checks and Oxlint results across coding agents.",
+    "Bun LSP Guardian is a local MCP server that shares affected Bun tests, TypeScript checks and Bun lint results across coding agents.",
 } as const;
 export const pages = Object.entries({
   index: "Bun LSP Guardian",

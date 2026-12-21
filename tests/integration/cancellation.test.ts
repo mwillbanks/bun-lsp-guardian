@@ -107,6 +107,22 @@ for (const mode of ["disconnect", "notification", "subscriber", "edit"]) {
       expect(fast.status).toBe("PASS");
       expect(fast.pending).toBe(1);
       await closed;
+      if (mode === "disconnect") {
+        const fresh = await connect(root, undefined, env);
+        clients.push(fresh);
+        const reused = await fresh.call("get_status", fastArgs);
+        expect(reused).toMatchObject({
+          status: "PASS",
+          ownerId: fast.ownerId,
+          revision: fast.revision,
+          generation: fast.generation,
+          executed: 0,
+          reused: 1,
+        });
+        expect((await b.call("get_details", { id: reused.id })).ownerId).toBe(
+          fast.ownerId,
+        );
+      }
     } finally {
       await Promise.all(clients.map((client) => client.close()));
       for (const socket of connections) socket.destroy();

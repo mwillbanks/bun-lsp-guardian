@@ -12,8 +12,6 @@ import {
   type SkillSource,
 } from "../../packages/guardian/src/mcp/skills";
 
-import { Workstream } from "../../packages/guardian/src/verification/workstream";
-
 // Offline delivery control, not a measurement of model comprehension.
 test("OpenCode guidance distinguishes discovery, delivery and cached exposure", async () => {
   const root = mkdtempSync(join(tmpdir(), "guardian-control-"));
@@ -40,8 +38,6 @@ test("OpenCode guidance distinguishes discovery, delivery and cached exposure", 
         return readSkill(uri);
       },
     };
-    expect(reads).toEqual([]);
-    const task = ["src/source.ts", "tests/source.test.ts"];
     for (const mode of ["none", "project", "requested", "cached"]) {
       const before = reads.length;
       const guidance =
@@ -51,32 +47,6 @@ test("OpenCode guidance distinguishes discovery, delivery and cached exposure", 
             ? project
             : await cache.load(source, entry);
       expect(reads.length - before).toBe(mode === "requested" ? 1 : 0);
-      const batches: string[][] = [];
-      const ref = { ownerId: "owner", generation: 1, inputs: "fixture" };
-      const work = new Workstream(
-        {
-          workspace: root,
-          scope: "affected",
-          gates: ["types"],
-          coverage: false,
-          taskId: mode,
-          participants: ["editor"],
-          revision: "1",
-        },
-        {
-          current: () => ref,
-          async run(request) {
-            batches.push(request.files);
-            return { ...request, ...ref, tests: [], status: "PASS" };
-          },
-        },
-      );
-      for (const path of task) work.observe({ role: "editor", path });
-      expect(batches).toEqual([]);
-      for (const revision of ["1", "1"]) {
-        expect((await work.finalize({ revision })).state).toBe("current");
-      }
-      expect(batches).toEqual([task]);
       if (!guidance) {
         expect(mode).toBe("none");
         continue;

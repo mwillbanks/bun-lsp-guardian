@@ -20,6 +20,7 @@ import {
   type Delivery,
   type Receipt,
 } from "./delivery";
+import { evidenceScope } from "./cohorts";
 import { isRecord, readUsage } from "./usage";
 
 type Task = Parameters<Driver["turn"]>[0];
@@ -77,7 +78,7 @@ export function shellCategory(command: unknown): Delivery["category"] {
       if (/^(?:guardian skills|bun (?:run )?intent (?:list|load))\b/.test(part))
         return "skill";
       if (
-        /^(?:\w+=\S+\s+)*(?:(?:bunx?(?:\s+--no-install)?\s+(?:run\s+)?)?(?:\.?\/?node_modules\/\.bin\/)?(?:tsc|tsgo|tsrs|oxlint|typecheck|check:types|lint)\b|bun\s+(?:run\s+)?test\b)/.test(
+        /^(?:\w+=\S+\s+)*(?:(?:bunx?(?:\s+--no-install)?\s+(?:run\s+)?)?(?:\.?\/?node_modules\/\.bin\/)?(?:tsc|tsgo|tsrs|oxlint|typecheck|check:types|lint)\b|bun\s+(?:run\s+)?(?:test|lint)\b)/.test(
           part,
         ) ||
         /^(?:cat|head|tail|rg|grep|sed)\s.*(?:\/shell\/.*\.out|\.(?:log|lcov)\b)/.test(
@@ -309,9 +310,7 @@ export function openCodeStream({
         observer.status(
           role,
           id,
-          typeof statusInput.scope === "string"
-            ? statusInput.scope
-            : "workspace",
+          evidenceScope("get_status", statusInput.scope, statusInput.files),
           result,
           revision,
         );
@@ -369,21 +368,10 @@ export function openCodeStream({
     if (dispatch?.dispatchUnknown)
       console.error(
         "Unresolved dispatch",
-        role,
         JSON.stringify({
-          rows: trace?.map((r) =>
-            isRecord(r) && Array.isArray(r.items)
-              ? [
-                  r.step,
-                  r.items.length,
-                  r.items
-                    .filter((x) => x.unsupported)
-                    .map((x) => x.unsupported),
-                ]
-              : null,
-          ),
-          tools: tools.map((t) => [t.sourceStep, t.classification]),
-          steps: timeline.map((s) => s.deliveries.length),
+          rows: trace?.length,
+          tools: tools.length,
+          steps: timeline.length,
         }),
       );
     return {
@@ -416,7 +404,9 @@ export function createOpenCodeDriver({
   plugin,
   mode = "observe",
   qualificationPort,
+  executable,
 }: {
+  executable?: string;
   qualificationPort?: number;
   guardian: string;
   plugin?: string;
@@ -533,7 +523,7 @@ export function createOpenCodeDriver({
         ...(isolated ? { OPENCODE_DISABLE_MODELS_FETCH: "1" } : {}),
         OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
       };
-      const cli = Bun.which("opencode") ?? "opencode";
+      const cli = executable ?? Bun.which("opencode") ?? "opencode";
       let session: string | undefined;
       async function cleanup() {
         if (!session) return;
@@ -577,16 +567,21 @@ export function createOpenCodeDriver({
         );
         drain();
         const rows: unknown[] = [];
-        if (plugin)
-          for (const line of readFileSync(trace, "utf8")
-            .split("\n")
-            .filter(Boolean)) {
+        if (plugin) {
+          let contents = "";
+          try {
+            contents = readFileSync(trace, "utf8");
+          } catch {
+            // Empty evidence keeps dispatch unknown without losing the turn.
+          }
+          for (const line of contents.split("\n").filter(Boolean)) {
             try {
               rows.push(JSON.parse(line));
             } catch {
               rows.push(null);
             }
           }
+        }
         const result = stream.finish(
           code,
           isolated && !plugin ? undefined : rows,

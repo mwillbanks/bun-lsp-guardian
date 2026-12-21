@@ -67,16 +67,18 @@ function compareVersions(
   return 0;
 }
 
-async function readSections(path: string): Promise<Section[]> {
-  const markdown = await Bun.file(new URL(path, import.meta.url)).text();
-  return parseSections(markdown);
+function includesEveryEntry(changelog: Section, docs: Section): boolean {
+  const docsEntries = new Set(extractBullets(docs.body).map(normalize));
+  return extractBullets(changelog.body).every((entry) =>
+    docsEntries.has(normalize(entry)),
+  );
 }
 
-async function check(): Promise<void> {
+type ReadFile = (path: string) => Promise<string>;
+
+async function check(read: ReadFile): Promise<void> {
   const manifestFile = JSON.parse(
-    await Bun.file(
-      new URL("../.release-please-manifest.json", import.meta.url),
-    ).text(),
+    await read(".release-please-manifest.json"),
   ) as Record<string, string>;
   const manifestVersion = manifestFile["packages/guardian"];
   if (manifestVersion !== manifest.version) {
@@ -85,7 +87,7 @@ async function check(): Promise<void> {
     );
   }
 
-  const changelog = await readSections("../packages/guardian/CHANGELOG.md");
+  const changelog = parseSections(await read("packages/guardian/CHANGELOG.md"));
   if (changelog[0]?.heading !== "[Unreleased]") {
     throw new Error("CHANGELOG.md must start with an [Unreleased] section.");
   }
@@ -124,7 +126,7 @@ async function check(): Promise<void> {
     );
   }
 
-  const docs = await readSections("../apps/docs/content/releases.md");
+  const docs = parseSections(await read("apps/docs/content/releases.md"));
   if (docs[0]?.heading !== "[Unreleased]") {
     throw new Error(
       "Docs release notes must start with an [Unreleased] section.",
@@ -143,33 +145,29 @@ async function check(): Promise<void> {
         `Docs release notes heading must mirror CHANGELOG.md: ${section.heading}`,
       );
     }
-    const pageBody = normalize(page.body);
-    for (const bullet of extractBullets(section.body)) {
-      if (!pageBody.includes(normalize(bullet))) {
-        throw new Error(
-          `Docs release notes section ${section.heading} must include every CHANGELOG.md entry.`,
-        );
-      }
-    }
-  }
-  const docsUnreleased = normalize(docs[0].body);
-  const bullets = extractBullets(changelog[0].body);
-  for (const bullet of bullets) {
-    if (!docsUnreleased.includes(normalize(bullet))) {
+    if (!includesEveryEntry(section, page)) {
       throw new Error(
-        "Docs release notes [Unreleased] must include every CHANGELOG.md entry.",
+        `Docs release notes section ${section.heading} must include every CHANGELOG.md entry.`,
       );
     }
   }
+  if (!includesEveryEntry(changelog[0], docs[0])) {
+    throw new Error(
+      "Docs release notes [Unreleased] must include every CHANGELOG.md entry.",
+    );
+  }
 }
 
-async function render(tag: string | undefined): Promise<void> {
+async function render(
+  tag: string | undefined,
+  read: ReadFile,
+): Promise<string> {
   if (tag !== `${component}-v${manifest.version}`) {
     throw new Error(
       "Tag does not match the Guardian release component and version.",
     );
   }
-  const changelog = await readSections("../packages/guardian/CHANGELOG.md");
+  const changelog = parseSections(await read("packages/guardian/CHANGELOG.md"));
   const matching = changelog
     .slice(1)
     .find((candidate) =>
@@ -191,16 +189,20 @@ async function render(tag: string | undefined): Promise<void> {
   if (!date || !isValidDate(date)) {
     throw new Error(`CHANGELOG.md heading has an invalid date: ${date}`);
   }
-  console.log(`## ${major}.${minor}.${patch} - ${date}\n\n${matching.body}`);
+  return `## ${major}.${minor}.${patch} - ${date}\n\n${matching.body}`;
+}
+
+export async function runReleaseNotes(
+  [command, tag]: string[],
+  read: ReadFile = (path) =>
+    Bun.file(new URL("../" + path, import.meta.url)).text(),
+): Promise<string | void> {
+  if (command === "check") return check(read);
+  if (command === "render") return render(tag, read);
+  throw new Error("Usage: bun scripts/release-notes.ts check | render <tag>");
 }
 
 if (import.meta.main) {
-  const command = Bun.argv[2];
-  if (command === "check") {
-    await check();
-  } else if (command === "render") {
-    await render(Bun.argv[3]);
-  } else {
-    throw new Error("Usage: bun scripts/release-notes.ts check | render <tag>");
-  }
+  const notes = await runReleaseNotes(Bun.argv.slice(2));
+  if (notes !== undefined) console.log(notes);
 }

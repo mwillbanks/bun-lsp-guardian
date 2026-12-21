@@ -15,6 +15,12 @@ import { createOpenCodeDriver } from "./opencode";
 import { manifestFor, preflight, type PilotConfig } from "./pilot";
 import { planPairs } from "./schedule";
 import { runSession } from "./session";
+import {
+  adapterDigest,
+  matrixAdapterEntry,
+  matrixPluginRoot,
+  requireStudyIdentity,
+} from "./study-identity";
 import { summarizeAttempt } from "./validate";
 
 const labels = ["A", "B", "C", "D"] as const;
@@ -72,16 +78,12 @@ export function matrixPlan(args: string[]) {
 function driverFor(
   label: Label,
   config: Pick<Config, "guardian" | "candidate">,
-  offline = false,
+  plugin?: string,
 ) {
   const guardian = label === "B" ? config.guardian : config.candidate;
-  const driver = offline
-    ? scriptedDriver
-    : createOpenCodeDriver({
-        guardian,
-        plugin: join(import.meta.dir, "../../opencode-guardian"),
-        mode: treatments[label].mode,
-      });
+  const driver = plugin
+    ? createOpenCodeDriver({ guardian, plugin, mode: treatments[label].mode })
+    : scriptedDriver;
   if (label === "A") return driver;
   if (label === "D") return withFinalization(driver, guardian);
   return withBroker(driver, guardian, config.guardian);
@@ -140,7 +142,13 @@ export function timedOut(row: Row) {
   );
 }
 export async function runMatrix(config: Config) {
-  const base = manifestFor(matrixPilot(config));
+  const pilot = matrixPilot(config);
+  const plugin = matrixPluginRoot();
+  const adapter = adapterDigest(
+    matrixAdapterEntry(plugin),
+    "build the opencode-guardian package before running the matrix",
+  );
+  const base = manifestFor(pilot);
   const pairs = base.pairs.map((pair, index) => ({
     ...pair,
     labels: rotation(config.seed, index),
@@ -150,12 +158,7 @@ export async function runMatrix(config: Config) {
     version: 3,
     matrix: 3,
     treatments,
-    adapterDigest: Bun.SHA256.hash(
-      readFileSync(
-        join(import.meta.dir, "../../opencode-guardian/src/catalog.ts"),
-      ),
-      "hex",
-    ),
+    adapterDigest: adapter,
     maxRoles: 112,
     pairs,
     reasoning: "low",
@@ -178,25 +181,24 @@ export async function runMatrix(config: Config) {
     save(file, manifest);
   }
   const stat = lstatSync(dir);
-  if (
-    !stat.isDirectory() ||
-    stat.mode & 0o077 ||
-    ![
-      JSON.stringify(manifest),
-      ...(process.env.GUARDIAN_REVIEWED_RUNNER
-        ? [
-            JSON.stringify({
-              ...manifest,
-              instrumentation: {
-                ...base.instrumentation,
-                matrix: process.env.GUARDIAN_REVIEWED_RUNNER,
-              },
-            }),
-          ]
-        : []),
-    ].includes(readFileSync(file, "utf8"))
-  )
-    throw Error("Private matrix manifest mismatch");
+
+  if (!stat.isDirectory() || stat.mode & 0o077)
+    throw Error("Expected a private matrix directory");
+  const reviewedRunner = process.env.GUARDIAN_REVIEWED_RUNNER;
+  requireStudyIdentity(file, [
+    manifest,
+    ...(reviewedRunner
+      ? [
+          {
+            ...manifest,
+            instrumentation: {
+              ...base.instrumentation,
+              matrix: reviewedRunner,
+            },
+          },
+        ]
+      : []),
+  ]);
   if (process.env.GUARDIAN_REVIEWED_RUNNER) {
     const receipt = join(
       dir,
@@ -236,7 +238,7 @@ export async function runMatrix(config: Config) {
               sessionMs: config.sessionMs,
               signal: controller.signal,
             },
-            driverFor(label, config),
+            driverFor(label, config, plugin),
           );
           save(path, {
             label,
@@ -314,17 +316,13 @@ export async function simulateMatrix(args: string[]) {
           sessionMs: 120000,
           roleMs: 60000,
         },
-        driverFor(
-          label,
-          {
-            guardian: join(
-              import.meta.dir,
-              "../../../bin/workstream-base/mcp-lsp-bridge",
-            ),
-            candidate: join(import.meta.dir, "../../../bin/mcp-lsp-bridge"),
-          },
-          true,
-        ),
+        driverFor(label, {
+          guardian: join(
+            import.meta.dir,
+            "../../../bin/workstream-base/mcp-lsp-bridge",
+          ),
+          candidate: join(import.meta.dir, "../../../bin/mcp-lsp-bridge"),
+        }),
       );
       console.log(
         JSON.stringify({ id, roles: result.roles.length, grade: result.grade }),

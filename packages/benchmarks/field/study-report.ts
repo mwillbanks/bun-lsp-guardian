@@ -7,6 +7,7 @@ import { forecast } from "./report";
 import { astraShort } from "./cost";
 import { outputBounds } from "./decision";
 import { grade } from "./grade";
+import { fullStudyRoot } from "./study-identity";
 type Row = Parameters<typeof attributable>[0];
 
 // Retain every attempted team; incomplete results never enter the paired comparison.
@@ -35,6 +36,19 @@ export function missingResult(row: Row) {
             r.reason !== "isolation"),
     )
   );
+}
+
+export function requireStudyRow(row: Row, pair: Pair, label: "A" | "D") {
+  const id = pair.key + "-" + label;
+  assert.deepEqual(row.pair, pair);
+  if (
+    row.label !== label ||
+    row.id !== id ||
+    row.arm !== (label === "A" ? "cli" : "guardian")
+  )
+    throw Error("Unexpected observation: " + id);
+  if (!attributable(row) && !timedOut(row) && !missingResult(row))
+    throw Error("Unattributed session: " + id);
 }
 
 export function compareSamples(samples: [number, number][]) {
@@ -91,9 +105,9 @@ function score(r: Row) {
     fallback: r.roles.filter((x) => x.fallback).length,
   };
 }
-export function studyReport(id: string) {
+export function studyReport(id: string, root = fullStudyRoot()) {
   if (!/^full-[a-z0-9-]+$/.test(id)) throw Error("Invalid study ID");
-  const dir = join(import.meta.dir, "../../../bin/full-study", id);
+  const dir = join(root, id);
   const read = (name: string) =>
     JSON.parse(readFileSync(join(dir, name + ".json"), "utf8"));
   const manifest = read("manifest");
@@ -113,18 +127,12 @@ export function studyReport(id: string) {
   }[] = [];
   for (const pair of pairs) {
     const team: Row[] = [];
-    for (const label of ["A", "D"]) {
+    for (const label of ["A", "D"] as const) {
       const key = pair.key + "-" + label;
       assert(/^full-[a-z]+-42-\d+-[AD]$/.test(key));
       if (!existsSync(join(dir, key + ".json"))) continue;
       const row: Row = read(key);
-      assert.deepEqual(row.pair, pair);
-      assert(
-        row.label === label &&
-          row.id === key &&
-          row.arm === (label === "A" ? "cli" : "guardian"),
-      );
-      assert(attributable(row) || timedOut(row) || missingResult(row));
+      requireStudyRow(row, pair, label);
       rows.push(row);
       if (row.grade === "pass") {
         assert(

@@ -1,3 +1,4 @@
+import { benchLintArgs } from "../generate";
 import { connect } from "../../../tests/integration/mcp-client";
 import { isAbsolute } from "node:path";
 import { dirname, join } from "node:path";
@@ -5,6 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import type { Role } from "../team-score";
 import type { Arm, Fixture, Scenario } from "./contract";
 import { observeCodex, type Receipt } from "./delivery";
+import { evidenceScope } from "./cohorts";
 import { isRecord, type Usage } from "./usage";
 import type { setupObserver } from "./observe";
 
@@ -144,8 +146,12 @@ type Client = Parameters<typeof observeCodex>[1];
 export function createCodexDriver({
   guardian,
   delivered,
+  executable,
+  codexHome,
 }: {
   guardian: string;
+  executable?: string;
+  codexHome?: string;
   delivered?: Client["delivered"];
 }): Driver {
   function path(f: Fixture) {
@@ -204,7 +210,7 @@ export function createCodexDriver({
         "code_mode",
       ])
         args.push("--disable", feature);
-      const home = process.env.CODEX_HOME;
+      const home = codexHome ?? process.env.CODEX_HOME;
       if (!home || !isAbsolute(home))
         throw new IsolationError("Missing isolated Codex home");
       const env = { PATH: path(f), CODEX_HOME: home };
@@ -224,7 +230,7 @@ export function createCodexDriver({
       let message = "",
         complete = false;
       const result = await execute(
-        [Bun.which("codex") ?? "codex", ...args, "-"],
+        [executable ?? Bun.which("codex") ?? "codex", ...args, "-"],
         f,
         signal,
         env,
@@ -257,7 +263,11 @@ export function createCodexDriver({
               observer.status(
                 role,
                 item.id,
-                item.arguments?.scope ?? "workspace",
+                evidenceScope(
+                  item.tool,
+                  item.arguments?.scope,
+                  item.arguments?.files,
+                ),
                 value,
                 starts.get(item.id) ?? "",
               );
@@ -272,7 +282,9 @@ export function createCodexDriver({
           if (item.type === "mcp_tool_call") return "verification";
           const cmd = String(item.command);
           if (/guardian skills/.test(cmd)) return "skill";
-          if (/\b(?:bun test|tsc|oxlint|typecheck|lint|test:)/.test(cmd))
+          if (
+            /\b(?:bun (?:test|lint)|tsc|oxlint|typecheck|lint|test:)/.test(cmd)
+          )
             return "verification";
           return "mixed";
         },
@@ -345,7 +357,7 @@ export async function scriptedTurn(
       for (const args of [
         ["bun", "test"],
         ["node_modules/.bin/tsc", "--noEmit"],
-        ["node_modules/.bin/oxlint", "."],
+        ["bun", ...benchLintArgs],
       ])
         if ((await run(...args)).code !== 0)
           throw Error("Scripted verification failed");

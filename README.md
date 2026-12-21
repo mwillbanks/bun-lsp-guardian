@@ -8,7 +8,7 @@
 [![Qualification](https://github.com/mwillbanks/bun-lsp-guardian/actions/workflows/qualification.yml/badge.svg)](https://github.com/mwillbanks/bun-lsp-guardian/actions/workflows/qualification.yml)
 [![Coverage](https://codecov.io/gh/mwillbanks/bun-lsp-guardian/graph/badge.svg)](https://codecov.io/gh/mwillbanks/bun-lsp-guardian)
 
-**Verify once. Share the evidence.** Guardian is a local MCP server for coding agents. It selects affected Bun tests and shares TypeScript and Oxlint results. Finish a related set of edits, then check it at handoff. A reviewer can reuse current results without running the same commands or reading another log.
+**Verify once. Share the evidence.** Guardian is a local MCP server for coding agents. It selects affected Bun tests and shares TypeScript and Bun lint results. Finish a related set of edits, then check it at handoff. A reviewer can reuse current results without running the same commands or reading another log.
 
 [Get started](https://mwillbanks.github.io/bun-lsp-guardian/setup/) · [Client setup](https://mwillbanks.github.io/bun-lsp-guardian/clients/) · [Benchmarks and limitations](https://mwillbanks.github.io/bun-lsp-guardian/benchmarks/)
 
@@ -16,7 +16,7 @@
 
 In a [four-agent OpenCode study](https://mwillbanks.github.io/bun-lsp-guardian/benchmarks/), managed teams used 42.5% less model input and 26.6% less agent time across 66 matched successes. Native teams passed 70 of 70 attempts. Managed teams passed 66 of 70. All four misses involved a revised handoff.
 
-Use Bun 1.4.5 with TypeScript 7 and Oxlint in a trusted project. Guardian executes project code. Keep independent CI for release decisions.
+Use Bun 1.5.0 with TypeScript 7 in a trusted project. Guardian executes project code. Keep independent CI for release decisions.
 
 ## Install and run
 
@@ -25,6 +25,8 @@ Install Guardian globally:
 ```sh
 bun install -g @mwillbanks/bun-lsp-guardian
 ```
+
+Setup reports existing Guardian launches under other registration names. It preserves unrelated servers and their settings.
 
 Preview registration, then connect the client you use:
 
@@ -39,7 +41,7 @@ Choose `claude`, `codex`, `opencode` or `all`. Restart the client from the proje
 
 For an example change to `src/cart.ts`, request `get_status` with `{"scope":"affected","files":["src/cart.ts"],"brief":true}`. A scoped pass does not certify the entire workspace. Ask the lead to verify the integrated result before signing off.
 
-For a source build, install this checkout with `bun install --frozen-lockfile`. Run `bun run build` and install the single executable with `install -m 755 bin/mcp-lsp-bridge ~/.bin/guardian` after creating `~/.bin`. Start it without arguments for MCP or with `--guardian-lsp` for standalone test LSP. Compiled mode does not need a separate Bun test executable. Both modes require the consumer's TypeScript installation, root `tsconfig.json` and local Oxlint binary for the default combined check.
+For a source build, install this checkout with `bun install --frozen-lockfile`. Run `bun run build` and install the single executable with `install -m 755 bin/mcp-lsp-bridge ~/.bin/guardian` after creating `~/.bin`. Start it without arguments for MCP or with `--guardian-lsp` for standalone test LSP. Compiled mode does not need a separate Bun test executable. Both modes require the consumer's TypeScript installation, root `tsconfig.json` and Bun 1.5.0 on PATH for the default combined check.
 
 Start the MCP process **in the consumer root**. The supplied `.mcp.json` is for this checkout. For another project, use the global command or its absolute path from `command -v guardian`:
 
@@ -54,7 +56,7 @@ Start the MCP process **in the consumer root**. The supplied `.mcp.json` is for 
 }
 ```
 
-For source mode use command `bun` and arguments `["/absolute/path/to/bun-lsp-guardian/packages/guardian/mcp-lsp-bridge.ts"]`. Use a trusted checkout: verification runs project tests, preloads and tools. Qualification uses Bun 1.4.5, TypeScript 7.0.2, Oxlint 1.98.0 and @types/bun 1.4.5. Guardian uses TypeScript 7's asynchronous native API for project diagnostics. Its separate Oxlint command does not enable type-aware rules by default.
+For source mode use command `bun` and arguments `["/absolute/path/to/bun-lsp-guardian/packages/guardian/mcp-lsp-bridge.ts"]`. Use a trusted checkout: verification runs project tests, preloads and tools. Qualification uses Bun 1.5.0, TypeScript 7.1.2 and @types/bun 1.5.0. Guardian uses TypeScript 7's asynchronous native API for project diagnostics. Guardian runs `bun lint --no-script` in the consumer root. Bun reads the project lint configuration and skips the package lint script.
 
 ## Agent workflow
 
@@ -87,7 +89,7 @@ Paths below start in `packages/guardian/`.
 - `bun-test-lsp.ts`: Content-Length LSP, diagnostics and bunTest/status, bunTest/run and bunTest/coverage. In standalone mode it schedules verification after file events. Bridged mode reconciles changes and verifies on request.
 - `src/workspace`: one watcher, content inventory, aliases, workspace exports and reverse dependency selection.
 - `src/verification` and `src/test`: serialized generations, native test subprocesses, run-specific JUnit and LCOV evidence.
-- `src/lsp`: framed transport, persistent TypeScript compiler worker and fresh Oxlint JSON checks. Unchanged status calls can reuse completed provider evidence.
+- `src/lsp`: framed transport, persistent TypeScript compiler worker and fresh Bun lint JSON checks. Unchanged status calls can reuse completed provider evidence.
 
 ## Qualification
 

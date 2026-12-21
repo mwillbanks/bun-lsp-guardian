@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { dirname, join, resolve, delimiter } from "node:path";
-import { openAnalyticsReader } from "../../guardian/src/cli/analytics";
+import {
+  openAnalyticsReader,
+  readAnalyticsEvents,
+} from "../../guardian/src/cli/analytics";
 import { openBroker } from "../../opencode-guardian/src/broker";
 import { record } from "../../guardian/src/mcp/protocol";
 import { scriptedDriver } from "./actors";
@@ -8,18 +11,18 @@ import { setupObserver } from "./observe";
 import { planPairs, prepareSession } from "./schedule";
 
 // Shared clients disconnect before the owner's asynchronous WAL commit.
-async function committedOperations(path: string) {
+async function committedOperations(path: string, requireTrace: boolean) {
   const deadline = AbortSignal.timeout(5000);
   for (;;) {
     deadline.throwIfAborted();
     if (await Bun.file(path).exists()) {
-      const rows = readOperations(path);
+      const rows = readOperations(path, requireTrace);
       if (rows) return rows;
     }
     await Bun.sleep(10);
   }
 }
-function readOperations(path: string) {
+function readOperations(path: string, requireTrace: boolean) {
   const db = openAnalyticsReader(path);
   try {
     if (
@@ -35,21 +38,9 @@ function readOperations(path: string) {
         ?.journal_mode,
       "wal",
     );
-    const rows = db
-      .query<
-        {
-          session: string;
-          operation: string;
-          outcome: string;
-          ms: number;
-          dropped: number;
-        },
-        []
-      >(
-        "SELECT session, operation, outcome, ms, dropped FROM events ORDER BY rowid",
-      )
-      .all();
-    if (rows.filter((r) => r.operation === "tools/call").length < 2) return;
+    const rows = readAnalyticsEvents(db);
+    const envelopes = rows.filter((row) => row.operation === "tools/call");
+    if (envelopes.length < 2) return;
     assert.equal(new Set(rows.map((r) => r.session)).size, 1);
     assert(
       rows.every((r) => r.dropped === 0 && Number.isFinite(r.ms) && r.ms >= 0),
@@ -57,6 +48,20 @@ function readOperations(path: string) {
     const tools = rows.filter((r) => r.operation === "get_status");
     assert.equal(tools.length, 2);
     assert(tools.every((r) => r.outcome === "PASS"));
+    if (requireTrace || envelopes.some((row) => row.call_key)) {
+      assert.equal(new Set(envelopes.map((row) => row.call_key)).size, 2);
+      for (const envelope of envelopes) {
+        assert(envelope.call_key);
+        assert.equal(envelope.client, "opencode");
+        assert.equal(envelope.stage, "transport");
+        const verdicts = tools.filter(
+          (row) => row.call_key === envelope.call_key,
+        );
+        assert.equal(verdicts.length, 1);
+        assert.equal(verdicts[0]?.stage, "verification");
+        assert.equal(verdicts[0]?.client, envelope.client);
+      }
+    }
     return rows;
   } finally {
     db.close();
@@ -67,6 +72,7 @@ export async function qualifyTelemetry(
   pair: ReturnType<typeof planPairs>[number],
   enabled: boolean,
   executable: string,
+  requireTrace = true,
 ) {
   assert(pair.scenario === "coverage" || pair.scenario === "transitive");
   const fixture = prepareSession(pair, "guardian");
@@ -162,7 +168,9 @@ export async function qualifyTelemetry(
       setupMs,
       calls,
       shutdownMs,
-      operations: enabled ? await committedOperations(path) : null,
+      operations: enabled
+        ? await committedOperations(path, requireTrace)
+        : null,
     };
   } finally {
     fixture.cleanup();
@@ -188,6 +196,7 @@ if (import.meta.main) {
               pair,
               mode !== "off",
               mode === "prior" ? resolve(baseline!) : executable,
+              mode !== "prior",
             )),
           }),
         );

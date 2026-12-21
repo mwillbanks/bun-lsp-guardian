@@ -1,3 +1,5 @@
+import { lintArgs } from "../lsp/lint";
+import { bunTool } from "../runtime";
 import type { RunResult } from "../test/results";
 
 /** Process-local cache. Callers must declare all external inputs hermetic. */
@@ -14,6 +16,13 @@ export class Evidence {
     this.entries.delete(key);
     this.entries.set(key, value);
     return this.copy(value.result);
+  }
+  invalidate(files: string[]) {
+    for (const [key, entry] of this.entries) {
+      if (!files.some((file) => entry.result.outcomes.has(file))) continue;
+      this.bytes -= entry.bytes;
+      this.entries.delete(key);
+    }
   }
   put(key: string, result: RunResult) {
     const bytes = Buffer.byteLength(
@@ -52,7 +61,9 @@ export function evidenceKey(
       [...suites].sort(),
       covered,
       Bun.version,
+      lintArgs,
       process.execPath,
+      bunTool(environment.PATH)?.identity,
       Object.entries(environment).sort(([a], [b]) => a.localeCompare(b)),
     ]),
     "hex",

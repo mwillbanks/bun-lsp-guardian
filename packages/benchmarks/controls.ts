@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { join } from "node:path";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { generate, type Size } from "./generate";
+import { benchLintArgs, generate, type Size } from "./generate";
 import { session, edit, target, type Action } from "./workloads";
 
 export async function control(
@@ -39,7 +39,7 @@ export async function control(
     const resources = proc.resourceUsage();
     assert.ok(resources, "Missing subprocess resource usage");
     usage.push({
-      command: cmd[0],
+      command: cmd[1] === "lint" ? "bun lint" : cmd[0],
       cpuSeconds: Number(resources.cpuTime.total) / 1_000_000,
       maxProcessKiB: resources.maxRSS / 1024,
     });
@@ -62,15 +62,7 @@ export async function control(
     if (!all) args.push("./" + target.replace(".ts", ".test.ts"));
     const jobs = [run(args, action === "fail" ? 1 : 0)];
     if (!coverage) {
-      jobs.push(
-        run([
-          join(root, "node_modules/.bin/oxlint"),
-          "--format=json",
-          "--ignore-pattern",
-          "**/node_modules/**",
-          ".",
-        ]),
-      );
+      jobs.push(run([process.execPath, ...benchLintArgs]));
       jobs.push(
         run([
           process.execPath,

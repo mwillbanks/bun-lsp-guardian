@@ -11,9 +11,13 @@ export function coverage({
   const hits = new Map<string, Map<number, number>>();
   let current: string | undefined;
   let valid = !!report;
+  const lines = new Set<number>();
+  let declared: number | undefined;
   for (const line of report?.split(/\r?\n/) ?? []) {
     if (line.startsWith("SF:")) {
       if (current) valid = false;
+      lines.clear();
+      declared = undefined;
       current = normalize(line.slice(3));
       if (!hits.has(current)) hits.set(current, new Map());
     } else if (line.startsWith("DA:")) {
@@ -22,9 +26,18 @@ export function coverage({
         valid = false;
         continue;
       }
+      lines.add(+number);
       const values = hits.get(current)!;
       values.set(+number, (values.get(+number) ?? 0) + Number(count));
-    } else if (line === "end_of_record") current = undefined;
+    } else if (line.startsWith("LF:")) {
+      if (!current || declared !== undefined || !/^LF:\d+$/.test(line))
+        valid = false;
+      declared = Number(line.slice(3));
+    } else if (line === "end_of_record") {
+      if (!current || (declared !== undefined && declared !== lines.size))
+        valid = false;
+      current = undefined;
+    }
   }
   if (current || !valid) hits.clear();
   const unmeasuredFiles = sources.filter((file) => !hits.get(file)?.size);

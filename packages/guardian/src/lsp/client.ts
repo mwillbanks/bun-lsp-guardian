@@ -1,4 +1,7 @@
 import { pathToFileURL } from "node:url";
+import { childEnvironment } from "../runtime";
+import { now, remaining } from "../deadline";
+import { orderedWriter } from "../transport";
 
 export function frame(message: unknown) {
   const body = Buffer.from(JSON.stringify(message));
@@ -48,8 +51,19 @@ type Pending = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
 };
+
 export class Session {
   private child: Bun.Subprocess<"pipe", "pipe", "pipe">;
+  private output = orderedWriter<object>(
+    async (payload) => {
+      this.child.stdin.write(frame({ jsonrpc: "2.0", ...payload }));
+      await this.child.stdin.flush();
+    },
+    (error) => this.close(String(error)),
+  );
+  get exited() {
+    return this.child.exited;
+  }
   private pending = new Map<number, Pending>();
   private nextId = 1;
   private stderr = "";
@@ -59,9 +73,9 @@ export class Session {
     private command: string[],
     private cwd = process.cwd(),
     private onInvalidate?: (file?: string, affectedFiles?: string[]) => void,
+    private onClose?: () => void,
   ) {
-    const env = { ...process.env };
-    delete env.BUN_BE_BUN;
+    const env = childEnvironment();
     this.child = Bun.spawn(command, {
       stdin: "pipe",
       stdout: "pipe",
@@ -71,7 +85,9 @@ export class Session {
     });
     void this.readErrors();
     void this.read();
-    void this.child.exited.then((code) => this.close("exit " + code));
+    void this.child.exited.then((code) =>
+      this.close("provider exited: " + code),
+    );
   }
 
   private async readErrors() {
@@ -116,17 +132,14 @@ export class Session {
           else pending.resolve(message.result);
         }
       }
-      this.close("stdout closed");
+      this.close("provider exited or closed stdout");
     } catch (error) {
       this.close(String(error));
     }
   }
 
   private send(payload: object) {
-    this.child.stdin.write(frame({ jsonrpc: "2.0", ...payload }));
-    void Promise.resolve(this.child.stdin.flush()).catch((error) =>
-      this.close(String(error)),
-    );
+    void this.output.send(payload);
   }
 
   request<T>(
@@ -144,13 +157,10 @@ export class Session {
         timeout,
       );
       const cancel = () => {
-        try {
-          this.send({ method: "$/cancelRequest", params: { id } });
-          // The type worker awaits a native API and cannot read messages mid-check.
-          if (method === "guardian/check") this.close("cancelled");
-        } catch (error) {
-          this.close(String(error));
-        }
+        this.send({ method: "$/cancelRequest", params: { id } });
+        // The type worker awaits a native API and cannot read messages mid-check.
+        if (method === "guardian/check" || method === "initialize")
+          this.close("cancelled");
       };
       signal?.addEventListener("abort", cancel, { once: true });
       const cleanup = () => {
@@ -167,15 +177,11 @@ export class Session {
           reject(error);
         },
       });
-      try {
-        this.send({ id, method, params });
-      } catch (error) {
-        this.close(String(error));
-      }
+      this.send({ id, method, params });
     });
   }
 
-  async initialize() {
+  async initialize(timeout = 5000, signal?: AbortSignal) {
     const result = await this.request<{ capabilities: object }>(
       "initialize",
       {
@@ -183,7 +189,8 @@ export class Session {
         rootUri: pathToFileURL(process.cwd()).href,
         capabilities: {},
       },
-      5000,
+      timeout,
+      signal,
     );
     if (!result?.capabilities) throw Error("Invalid initialize response");
     this.send({ method: "initialized", params: {} });
@@ -192,45 +199,74 @@ export class Session {
   close(reason = "shutdown") {
     if (this.closed) return;
     this.closed = true;
+    this.output.close();
     const error = Error(
-      this.command.join(" ") +
+      this.command[0] +
         " in " +
         this.cwd +
         ": " +
-        reason +
+        reason.slice(0, 2048) +
         " " +
         this.stderr,
     );
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
     this.child.kill();
+    this.onClose?.();
   }
 }
 
 // A lost reply must not replay a potentially completed test run.
 export class Provider {
   onInvalidate?: (file?: string, affectedFiles?: string[]) => void;
+  onDisconnect?: () => void;
   private session?: Session;
+  private initialized?: Promise<void>;
   private failures = 0;
   private retryAt = 0;
 
-  constructor(private command: string[]) {}
+  constructor(private command: string[] | (() => string[])) {}
 
+  get exited() {
+    return this.session?.exited;
+  }
   get active() {
     return !!this.session && !this.session.closed;
   }
 
-  async request<T>(method: string, params: object = {}, signal?: AbortSignal) {
+  async request<T>(
+    method: string,
+    params: object = {},
+    signal?: AbortSignal,
+    deadline = Infinity,
+  ) {
     signal?.throwIfAborted();
     if (!this.session || this.session.closed) {
       if (performance.now() < this.retryAt) throw Error("Provider restarting");
       try {
-        this.session = new Session(
-          this.command,
+        remaining(deadline, 5000);
+        const session: Session = new Session(
+          typeof this.command === "function" ? this.command() : this.command,
           process.cwd(),
-          this.onInvalidate,
+          (file, affected) => {
+            if (session === this.session && !session.closed)
+              this.onInvalidate?.(file, affected);
+          },
+          () => {
+            if (session === this.session) this.onDisconnect?.();
+          },
         );
-        await this.session.initialize();
+        this.session = session;
+        this.initialized = session
+          .initialize(remaining(deadline, 5000), signal)
+          .catch((error) => {
+            if (this.session === session) {
+              this.retryAt =
+                performance.now() + Math.min(2000, 50 * 2 ** this.failures++);
+              session.close();
+            }
+            throw error;
+          });
       } catch (error) {
         this.session?.close();
         this.retryAt =
@@ -238,13 +274,20 @@ export class Provider {
         throw error;
       }
     }
-    const result = await this.session.request<T>(
+    const session = this.session;
+    await this.initialized;
+    const timeout = remaining(deadline, 60_000);
+    const result = await session.request<T>(
       method,
-      params,
-      undefined,
+      method.startsWith("bunTest/")
+        ? { ...params, deadline: now() + timeout }
+        : params,
+      timeout,
       signal,
     );
     signal?.throwIfAborted();
+    if (session !== this.session || session.closed)
+      throw Error("Provider closed");
     this.failures = 0;
     return result;
   }

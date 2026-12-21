@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { groupExecutions, type Execution } from "./ledger";
-import { summarizeTeam } from "./cohorts";
+import { requestScopeHash, summarizeTeam } from "./cohorts";
 import { grade } from "./grade";
 import type { Attempt } from "./session";
 test("partial attempts preserve cost, not confirmation or zero-token claims", () => {
@@ -24,7 +24,22 @@ test("partial attempts preserve cost, not confirmation or zero-token claims", ()
         fallback: false,
       },
     ],
-    ledger: groupExecutions([]),
+    ledger: groupExecutions([
+      {
+        session: "s",
+        role: "editor",
+        requestId: "host-editor-affected",
+        provider: "status",
+        revision: "r",
+        endRevision: "r",
+        unit: requestScopeHash("get_status", "affected", ["a.ts"]),
+        inputs: "",
+        flags: "",
+        start: 10,
+        end: 47,
+        outcome: "pass",
+      },
+    ]),
     grade: grade(
       {
         complete: false,
@@ -51,8 +66,23 @@ test("partial attempts preserve cost, not confirmation or zero-token claims", ()
     dispatchUnknown: true,
     dispatchedTokens: null,
     wallMs: 32,
+    transportMs: 37,
+    requests: [{ durationMs: 37 }],
     confirmationMs: null,
   });
+});
+test("request identity sorts files and distinguishes tools, scopes, and file sets", () => {
+  const hash = requestScopeHash("get_status", "affected", ["a.ts", "b.ts"]);
+  expect(requestScopeHash("get_status", "affected", ["b.ts", "a.ts"])).toBe(
+    hash,
+  );
+  expect(requestScopeHash("get_status", "affected", ["a.ts"])).not.toBe(hash);
+  expect(
+    requestScopeHash("get_status", "workspace", ["a.ts", "b.ts"]),
+  ).not.toBe(hash);
+  expect(
+    requestScopeHash("get_coverage", "affected", ["a.ts", "b.ts"]),
+  ).not.toBe(hash);
 });
 test("count cross-role retrievals, post-edit checks and observed owner changes separately", () => {
   const e: Execution = {

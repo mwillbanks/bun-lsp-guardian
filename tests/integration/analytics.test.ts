@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { openAnalyticsReader } from "../../packages/guardian/src/cli/analytics";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createDispatcher } from "../../packages/guardian/src/mcp/dispatch";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -13,6 +14,40 @@ import {
   startWriter,
   recorder,
 } from "../../packages/guardian/src/mcp/telemetry";
+test("concurrent standalone clients retain every session on first database open", async () => {
+  const home = mkdtempSync(join(tmpdir(), "guardian-first-open-"));
+  try {
+    const writers = Array.from({ length: 6 }, () =>
+      startAnalytics(true, home)!,
+    );
+    for (const writer of writers) writer.record("ping", "ok", 1);
+    const drained = await Promise.all(writers.map((writer) => writer.close()));
+    expect(drained).toEqual(writers.map(() => true));
+    const db = openAnalyticsReader(
+      join(home, ".guardian-analytics/events.sqlite"),
+    );
+    try {
+      expect(db.query("PRAGMA journal_mode").get()).toEqual({
+        journal_mode: "wal",
+      });
+      expect(
+        db
+          .query(
+            "SELECT COUNT(DISTINCT session) sessions,COUNT(*) events,SUM(dropped) dropped FROM events",
+          )
+          .get(),
+      ).toEqual({
+        sessions: writers.length,
+        events: writers.length,
+        dropped: 0,
+      });
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 test("optional worker bounds its queue and persists only normalized counters", async () => {
   expect(startAnalytics(false)).toBeUndefined();
   const home = mkdtempSync(join(tmpdir(), "guardian-analytics-"));
@@ -159,8 +194,32 @@ test("a failed analytics launch leaves the owner's verification socket usable", 
 test("storage failure disables telemetry without rejecting verification", async () => {
   const home = mkdtempSync(join(tmpdir(), "guardian-storage-"));
   try {
-    writeFileSync(join(home, ".guardian-analytics"), "occupied");
+    mkdirSync(join(home, ".guardian-analytics"), { mode: 0o700 });
+    writeFileSync(
+      join(home, ".guardian-analytics/events.sqlite"),
+      "not a SQLite database",
+    );
     const a = startAnalytics(true, home)!;
+    const replies: object[] = [];
+    const dispatcher = createDispatcher({
+      analytics: a,
+      initialize: () => undefined,
+      compact: (value) => value,
+      request: async () => ({ status: "PASS" }),
+      send: async (message) => replies.push(message),
+    });
+    await dispatcher.dispatch(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "get_status" },
+      }),
+      true,
+    );
+    expect(replies).toMatchObject([
+      { id: 1, result: { content: [{ text: '{"status":"PASS"}' }] } },
+    ]);
     expect(await a.close()).toBe(false);
   } finally {
     rmSync(home, { recursive: true, force: true });

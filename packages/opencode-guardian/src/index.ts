@@ -4,16 +4,18 @@ import { projectCatalog } from "./catalog";
 import { Plugin } from "@opencode/plugin";
 import { appendFileSync, readFileSync } from "node:fs";
 import { delta, toolBlock } from "./delivery";
-import { snapshot } from "../../guardian/src/workspace/inventory";
+import { createEffectiveInventory } from "../../guardian/src/workspace/graph";
 
 export default Plugin.define({
   id: "guardian-context",
   async setup(ctx) {
     const { trace, mode = "project", mailbox, role } = ctx.options;
+    let inventory: ReturnType<typeof createEffectiveInventory> | undefined;
     const sessions = new Map<string, { step: number; last?: string }>();
     await ctx.session.hook("context", async (event) => {
       const current = sessions.get(event.sessionID) ?? { step: 0 };
       sessions.set(event.sessionID, current);
+      const step = ++current.step;
       const items = [];
       let unknown = false;
       for (const [index, message] of event.messages.entries()) {
@@ -64,12 +66,13 @@ export default Plugin.define({
           const raw = JSON.parse(readFileSync(mailbox, "utf8"));
           if (
             raw.id !== current.last &&
-            (mode !== "managed" || current.step === 0 || raw.status !== "PASS")
+            (mode !== "managed" || step === 1 || raw.status !== "PASS")
           ) {
+            inventory ??= createEffectiveInventory(ctx.location.directory);
             const evidence = delta(
               raw,
               role,
-              snapshot(ctx.location.directory).fingerprint,
+              inventory.scan().fingerprint,
               current.last,
             );
             if (evidence) {
@@ -96,18 +99,23 @@ export default Plugin.define({
           /* No current receipt: normal pull remains available. */
         }
       }
-      if (typeof trace === "string")
-        appendFileSync(
-          trace,
-          JSON.stringify({
-            step: ++current.step,
-            session: hash(event.sessionID),
-            items,
-            unknown,
-            ...injection,
-          }) + "\n",
-          { mode: 0o600 },
-        );
+      if (typeof trace === "string") {
+        try {
+          appendFileSync(
+            trace,
+            JSON.stringify({
+              step,
+              session: hash(event.sessionID),
+              items,
+              unknown,
+              ...injection,
+            }) + "\n",
+            { mode: 0o600 },
+          );
+        } catch {
+          // Trace gaps invalidate benchmark evidence, not the delivered context.
+        }
+      }
     });
   },
 });

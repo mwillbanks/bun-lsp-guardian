@@ -39,6 +39,7 @@ try {
       "adapter/index.js",
       "adapter/accept.js",
       ...skills.map((skill) => "skills/" + skill + "/SKILL.md"),
+      "src/cli/clients.toml",
       ...new Bun.Glob("src/**/*.ts").scanSync({ cwd: source }),
     ];
     assert.deepEqual(entries, expected.map((path) => "package/" + path).sort());
@@ -68,6 +69,17 @@ try {
     const executable = join(bin, "guardian");
     assert.equal(Bun.which("guardian", { PATH: env.PATH }), executable);
     assert.ok(realpathSync(executable).startsWith(home + "/"));
+    const listing = Bun.spawnSync([executable, "clients"], {
+      cwd: root,
+      env,
+      timeout: 10000,
+    });
+    assert.equal(listing.exitCode, 0, listing.stderr.toString());
+    const ids = JSON.parse(listing.stdout.toString()).clients.map(
+      (item: { id: string }) => item.id,
+    );
+    for (const id of ["cursor", "grok", "docker", "codex-cli"])
+      assert.ok(ids.includes(id));
     const accept = join(bin, "guardian-accept");
     assert.ok(realpathSync(accept).startsWith(home + "/"));
     const unchanged = Bun.spawnSync(

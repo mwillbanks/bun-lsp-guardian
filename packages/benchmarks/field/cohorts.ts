@@ -2,6 +2,25 @@ import type { Attempt } from "./session";
 import { createHash } from "node:crypto";
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
+export function evidenceScope(tool: string, scope: unknown, files: unknown) {
+  if (typeof scope === "string") return scope;
+  if (!Array.isArray(files) || !files.length) return "workspace";
+  if (tool === "get_status") return "affected";
+  return tool === "get_coverage" || tool === "force_run"
+    ? "targeted"
+    : "workspace";
+}
+
+export function requestScopeHash(tool: string, scope: unknown, files: unknown) {
+  return digest(
+    JSON.stringify([
+      tool,
+      typeof scope === "string" ? scope : "workspace",
+      Array.isArray(files) ? [...files].sort() : [],
+    ]),
+  );
+}
+
 const counters = [
   "input",
   "cachedInput",
@@ -13,10 +32,6 @@ export type TeamMetrics = ReturnType<typeof summarizeTeam>;
 export function summarizeTeam(a: Attempt) {
   const steps = a.roles.flatMap((r) => r.timeline ?? []);
   const deliveries = steps.flatMap((s) => s.deliveries);
-  const transportMs = a.ledger.events.reduce(
-    (n, e) => (e.provider === "status" ? n + e.end - e.start : n),
-    0,
-  );
   const dispatchUnknown =
     !a.roles.length ||
     a.roles.some(
@@ -71,7 +86,10 @@ export function summarizeTeam(a: Attempt) {
     leadMs: a.timing?.leadMs ?? null,
     confirmationMs: a.confirmationMs,
     providerMs: a.ledger.verificationMs,
-    transportMs,
+    transportMs: requests.reduce(
+      (total, request) => total + request.durationMs,
+      0,
+    ),
     workerMs: a.timing?.workerMs ?? null,
     wallMs: a.agentMs + a.graderMs,
     graderMs: a.graderMs,

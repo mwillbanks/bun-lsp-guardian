@@ -117,7 +117,8 @@ export async function connect(
     for (const name of ["get_status", "force_run", "get_coverage"])
       assert.ok(list.tools.some((tool) => tool.name === name));
   } catch (error) {
-    await close();
+    // Cleanup must not replace the initialization error with an exit assertion.
+    await close().catch(() => {});
     throw error;
   }
   async function call(name: string, args: object = {}): Promise<ToolResult> {
@@ -139,5 +140,12 @@ export async function connect(
       },
     };
   }
-  return { call, cancellable, close, pid: child.pid };
+  return {
+    call,
+    cancellable,
+    close,
+    pid: child.pid,
+    request,
+    peakRss: () => child.resourceUsage()?.maxRSS,
+  };
 }

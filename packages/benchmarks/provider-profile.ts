@@ -1,9 +1,10 @@
 // Provider-only comparison. Excludes installation, session initialization and tests.
 import { strict as assert } from "node:assert";
+import { devDependencies } from "../../package.json";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { Session } from "../guardian/src/lsp/client";
-import { generate } from "./generate";
+import { benchLintFlags, generate } from "./generate";
 import { edit, target } from "./workloads";
 
 // Qualify outside timed regions. The CLI only prints a start position, so
@@ -85,7 +86,7 @@ async function qualifyBackend(
       "interrupted backend reported success: " + failure,
     );
   }
-  const flags = ["--format=json", "--ignore-pattern", "**/node_modules/**"];
+  const flags = benchLintFlags;
   for (const bad of [true, false]) {
     write(
       target,
@@ -93,9 +94,9 @@ async function qualifyBackend(
     );
     const control = await run("tsc", "--noEmit", "--pretty", "false");
     const candidate = await run("tsrs", "--noEmit", "--pretty", "false");
-    const lint = await run("oxlint", ...flags, "--type-aware", ".");
+    const lint = await run("lint", ...flags, "--type-aware", ".");
     const fused = await run(
-      "oxlint",
+      "lint",
       ...flags,
       "--type-aware",
       "--type-check",
@@ -115,9 +116,8 @@ async function qualifyBackend(
 }
 
 const versions = {
-  "@types/bun": "1.4.5",
-  typescript: "7.0.2",
-  oxlint: "1.98.0",
+  "@types/bun": devDependencies["@types/bun"],
+  typescript: devDependencies.typescript,
   tsrs: "7.1.0-rc.4",
 };
 const rows: Record<string, unknown>[] = [];
@@ -131,7 +131,11 @@ for (let trial = 0; trial < 4; trial++) {
   const root = realpathSync(f.root);
   const bin = resolve(root, "node_modules/.bin");
   async function run(name: string, ...args: string[]) {
-    const p = Bun.spawn([resolve(bin, name), ...args], {
+    const command =
+      name === "lint"
+        ? [process.execPath, "lint", "--no-script"]
+        : [resolve(bin, name)];
+    const p = Bun.spawn([...command, ...args], {
       cwd: root,
       env: { ...process.env, PATH: bin + ":" + process.env.PATH },
       stdout: "pipe",
@@ -165,27 +169,7 @@ for (let trial = 0; trial < 4; trial++) {
     );
     assert.equal(install.exitCode, 0, install.stderr.toString());
     if (trial === 0) {
-      // Hide only this fixture's backend, never a linked checkout.
-      const { renameSync } = await import("node:fs");
-      const backend = resolve(root, "node_modules/tsrs");
-      renameSync(backend, backend + ".offline");
-      try {
-        const missing = Bun.spawnSync(
-          [resolve(bin, "oxlint"), "--type-aware", "--type-check", "."],
-          {
-            cwd: root,
-            env: { ...process.env, PATH: bin + ":" + process.env.PATH },
-            timeout: 60000,
-          },
-        );
-        assert.ok(!missing.signalCode && missing.exitCode !== 0);
-        assert.match(
-          missing.stderr.toString() + missing.stdout.toString(),
-          /tsrs|tsgolint|type.aware/i,
-        );
-      } finally {
-        renameSync(backend + ".offline", backend);
-      }
+      // Bun's type-aware linter uses its embedded checker, not the tsrs control.
       await qualifyBackend(root, bin, run, f.write);
       if (process.argv.includes("--qualify-only")) break;
     }
@@ -218,14 +202,7 @@ for (let trial = 0; trial < 4; trial++) {
                   : [];
             const start = performance.now();
             const [lint, diagnostics, cli] = await Promise.all([
-              run(
-                "oxlint",
-                "--format=json",
-                "--ignore-pattern",
-                "**/node_modules/**",
-                ...flags,
-                ".",
-              ),
+              run("lint", ...benchLintFlags, ...flags, "."),
               types?.request<unknown[]>("guardian/check"),
               mode === "tsrs-cli"
                 ? run("tsrs", "--noEmit", "--pretty", "false")
@@ -274,4 +251,6 @@ for (let trial = 0; trial < 4; trial++) {
     f.cleanup();
   }
 }
-console.log(JSON.stringify({ versions, rows }));
+console.log(
+  JSON.stringify({ versions: { ...versions, bun: Bun.version }, rows }),
+);

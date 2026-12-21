@@ -187,7 +187,7 @@ export async function runSession(
           complete = false;
         }
     }
-    const agentMs = performance.now() - start;
+    const agentMs = timing.leadMs ?? performance.now() - start;
     const ledger = observer.collect(),
       revision = observer.snapshot();
     function tested(at: string, outcome: "pass" | "fail") {
@@ -275,6 +275,11 @@ export async function runSession(
     };
     if (complete)
       try {
+        const gradeTimeout = AbortSignal.timeout(sessionMs);
+        const gradeSignal = spec.signal
+          ? AbortSignal.any([gradeTimeout, spec.signal])
+          : gradeTimeout;
+        gradeSignal.throwIfAborted();
         const frozen = freeze(fixture.root);
         if (guidance && frozen.get("AGENTS.md") === guidance)
           frozen.delete("AGENTS.md");
@@ -284,7 +289,7 @@ export async function runSession(
             clean,
             scenario,
             frozen,
-            signal,
+            gradeSignal,
             gradeMode === "sandbox" && driver !== scriptedDriver,
           );
         } finally {
@@ -316,13 +321,13 @@ export async function runSession(
   }
 }
 
-export async function simulate(args: string[]) {
+export async function simulate(args: string[], run = runSession) {
   if (args[args.indexOf("--phase") + 1] !== "pilot")
     throw Error("Simulation requires pilot");
   const pairs = planPairs("pilot", Number(args[args.indexOf("--seed") + 1]));
   for (const pair of pairs)
     for (const arm of pair.order) {
-      const attempt = await runSession(
+      const attempt = await run(
         { pair, arm, sessionMs: 120000, roleMs: 60000 },
         scriptedDriver,
       );
