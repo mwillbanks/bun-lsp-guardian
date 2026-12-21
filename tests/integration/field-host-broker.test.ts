@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { accept } from "../../packages/opencode-guardian/src/accept";
 import {
   createCodexDriver,
   type Driver,
@@ -111,6 +112,43 @@ function host() {
     throw error;
   }
 }
+test("guardian-accept preserves child failures and rejects stale signoff only for changed inputs", async () => {
+  using env = host();
+  const { guardian, task, requests } = env;
+  const previous = process.env.GUARDIAN_EXECUTABLE;
+  using cwd = spyOn(process, "cwd").mockReturnValue(task.fixture.root);
+  const run = (code: string) =>
+    accept([process.execPath, "-e", code], task.signal);
+  try {
+    process.env.GUARDIAN_EXECUTABLE = guardian;
+    await expect(accept([], task.signal)).rejects.toThrow("Expected --");
+    expect(await run("process.exit(7)")).toBe(7);
+    expect(await run("process.exit(0)")).toBe(0);
+    const path = join(task.fixture.root, "added.ts");
+    expect(
+      await run(
+        `await Bun.write(${JSON.stringify(path)}, "export const added = 1;")`,
+      ),
+    ).toBe(1);
+    expect(
+      requests().filter((row) => row.method === "tools/call"),
+    ).toMatchObject([
+      {
+        params: {
+          name: "get_status",
+          arguments: { scope: "affected", files: ["added.ts"] },
+        },
+      },
+    ]);
+    expect(
+      requests().filter((row) => row.method === "notifications/cancelled"),
+    ).toHaveLength(3);
+  } finally {
+    if (previous === undefined) delete process.env.GUARDIAN_EXECUTABLE;
+    else process.env.GUARDIAN_EXECUTABLE = previous;
+  }
+}, 30000);
+
 const actor: Driver = {
   async turn({ role }) {
     return {
