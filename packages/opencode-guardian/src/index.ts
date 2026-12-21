@@ -15,6 +15,7 @@ export default Plugin.define({
     await ctx.session.hook("context", async (event) => {
       const current = sessions.get(event.sessionID) ?? { step: 0 };
       sessions.set(event.sessionID, current);
+      const step = ++current.step;
       const items = [];
       let unknown = false;
       for (const [index, message] of event.messages.entries()) {
@@ -65,7 +66,7 @@ export default Plugin.define({
           const raw = JSON.parse(readFileSync(mailbox, "utf8"));
           if (
             raw.id !== current.last &&
-            (mode !== "managed" || current.step === 0 || raw.status !== "PASS")
+            (mode !== "managed" || step === 1 || raw.status !== "PASS")
           ) {
             inventory ??= createEffectiveInventory(ctx.location.directory);
             const evidence = delta(
@@ -102,7 +103,7 @@ export default Plugin.define({
         appendFileSync(
           trace,
           JSON.stringify({
-            step: ++current.step,
+            step,
             session: hash(event.sessionID),
             items,
             unknown,
