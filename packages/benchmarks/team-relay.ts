@@ -21,13 +21,9 @@ export const disabled = [
   "sleep_tool",
 ].flatMap((feature) => ["--disable", feature]);
 
-// Resolve the Oxlint launcher once outside Codex's transient command shims.
+// Keep Bun available outside Codex's transient command shims.
 export function teamPath() {
-  const node = Bun.which("node");
-  if (!node) throw Error("Node is required for the Oxlint launcher");
-  return [dirname(process.execPath), dirname(node), "/usr/bin", "/bin"].join(
-    ":",
-  );
+  return [dirname(process.execPath), "/usr/bin", "/bin"].join(":");
 }
 
 export function teamClient(root: string, path = teamPath()) {

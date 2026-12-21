@@ -1,6 +1,6 @@
 # Developer checks
 
-Use Bun 1.4.5 and Git. Review the project tools before trusting the checkout.
+Use Bun 1.5.0 and Git. Review the project tools before trusting the checkout.
 Run the following commands in the repository root:
 
 ```sh
@@ -18,8 +18,10 @@ The integration test uses a disposable repository and local Git operations only.
 ## What runs
 
 - **Commit message:** commitlint checks Conventional Commits.
-- **Before commit:** Bun checks staged formatting and project types in a temporary checkout of the index. Vale checks staged Markdown and MDX. Revet checks staged secrets. No step restages files.
-- **Before push:** hk supplies the outgoing refs. Push one branch at a time. The hook rejects ambiguous ranges. Benchmark-only code changes select both benchmark suites. Guardian source changes select tests through reverse imports. Unmapped changes, deletions, and configuration changes run unfiltered test discovery. Revet checks changed code in a snapshot of the outgoing commit.
+- **Before commit:** Bun checks staged formatting, lint and project types in a temporary checkout of the index. Vale checks staged Markdown and MDX. Revet checks staged secrets. No step restages files.
+- **Before push:** hk supplies the outgoing refs. Push one branch at a time. The hook rejects ambiguous ranges. Bun lints the outgoing snapshot, including initial pushes, deletions and config-only changes. Benchmark-only code changes select both benchmark suites. Guardian source changes select tests through reverse imports. Unmapped changes, deletions, and configuration changes run unfiltered test discovery. Revet checks changed code in a snapshot of the outgoing commit.
+
+The custom `bun-lint` check calls `bun run lint` for packages, tests and scripts. The empty `.oxlintrc.json` preserves the previous rule severities with Bun’s built-in linter. No separate lint package is needed.
 
 Keep workspace dependencies current. Snapshots reuse installed packages.
 A missing range or failed tool is not a successful check.

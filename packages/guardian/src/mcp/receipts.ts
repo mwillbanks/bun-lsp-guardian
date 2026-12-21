@@ -12,6 +12,12 @@ export function brief(result: Fields): string {
   if (scope) parts.push(String(scope));
   if (typeof selected === "number")
     parts.push(`${selected} suite${selected === 1 ? "" : "s"}`);
+  if (scope === "affected" && typeof result.workspaceStatus === "string")
+    parts.push("workspace " + result.workspaceStatus);
+  if (typeof result.pending === "number")
+    parts.push(result.pending + " pending");
+  if (Array.isArray(result.skippedTargets) && result.skippedTargets.length)
+    parts.push(result.skippedTargets.length + " skipped targets");
   const providers = Object.entries(
     (result.providers ?? {}) as Record<string, Fields>,
   );

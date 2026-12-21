@@ -62,7 +62,10 @@ export function sources(scenario: Scenario) {
     write("packages/p1/leaf0.ts", source + "debugger;\n");
     write(
       ".oxlintrc.json",
-      JSON.stringify({ rules: { "no-debugger": "error" } }),
+      JSON.stringify({
+        rules: { "no-debugger": "error" },
+        ignorePatterns: ["**/node_modules/**"],
+      }),
     );
   }
   if (scenario === "coverage") {

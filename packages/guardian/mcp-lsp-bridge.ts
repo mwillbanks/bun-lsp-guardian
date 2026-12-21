@@ -1,5 +1,13 @@
 #!/usr/bin/env bun
 import { join } from "node:path";
+import { now } from "./src/deadline";
+import {
+  orderedWriter,
+  readInput,
+  reportTransportError,
+  watchOutput,
+  writeChunk,
+} from "./src/transport";
 import { Interests } from "./src/verification/interests";
 import { EvidenceResources } from "./src/mcp/resources";
 import { projectBrief } from "./src/mcp/receipts";
@@ -14,13 +22,13 @@ import { existsSync, statSync } from "node:fs";
 import {
   serveShared,
   sharedVerifier,
+  profileClock,
   VerificationQueue,
 } from "./src/lsp/shared";
 import { scheduleChecks } from "./src/lsp/scheduling";
 import { Provider } from "./src/lsp/client";
 import {
   check,
-  lintBinary,
   lintDiagnostics,
   serveTypes,
   verdict,
@@ -28,13 +36,15 @@ import {
   type Evidence,
 } from "./src/lsp/providers";
 import type { Revision } from "./src/lsp/providers";
+import { gitExcludes, lintArgs } from "./src/lsp/lint";
+import { bunRuntime, bunTool, missingRuntime } from "./src/runtime";
 
 declare const GUARDIAN_COMPILED: boolean;
+declare const GUARDIAN_TYPE_PROVIDER: string;
 const native = typeof GUARDIAN_COMPILED !== "undefined" && GUARDIAN_COMPILED;
 export async function serveMcp(
   input?: AsyncIterable<Uint8Array>,
-  send = (message: object) =>
-    Bun.write(Bun.stdout, JSON.stringify(message) + "\n"),
+  send?: (message: object) => Promise<number>,
   lifecycle: Pick<NodeJS.Process, "once" | "exit"> | undefined = input
     ? undefined
     : process,
@@ -51,11 +61,22 @@ export async function serveMcp(
       ? [process.execPath, "--guardian-lsp", "--bridged"]
       : [executable, join(import.meta.dir, "bun-test-lsp.ts"), "--bridged"],
   );
-  const types = new Provider([
-    executable,
-    ...(native ? [] : [import.meta.path]),
-    "--guardian-types",
-  ]);
+  const types = new Provider(
+    typeof GUARDIAN_TYPE_PROVIDER === "string"
+      ? () => {
+          const tool = bunTool();
+          if (!tool)
+            throw Error("Guardian types require Bun 1.5.0 or later on PATH");
+          return [
+            tool.binary,
+            "--no-env-file",
+            "--config=/dev/null",
+            "-e",
+            GUARDIAN_TYPE_PROVIDER,
+          ];
+        }
+      : [executable, ...(native ? [] : [import.meta.path]), "--guardian-types"],
+  );
 
   interface TestResult extends Record<string, unknown> {
     status: string;
@@ -75,14 +96,21 @@ export async function serveMcp(
   let cache:
     | { token: string; tools: string; lint: Evidence; types: Evidence }
     | undefined;
-  function toolKey() {
+  type Runtime = Awaited<ReturnType<typeof bunRuntime>>;
+  function toolKey(runtime: Runtime) {
     return JSON.stringify([
       process.env.GUARDIAN_TYPES,
       process.env.GUARDIAN_LINT,
+      process.env.GUARDIAN_TOOL_ROOT,
+      Bun.version,
+      lintArgs,
+      runtime,
+      runtime && process.env.GUARDIAN_LINT !== "off" && gitExcludes(),
       ...[
-        lintBinary,
-        "node_modules/typescript/package.json",
-        "node_modules/oxlint/package.json",
+        join(
+          process.env.GUARDIAN_TOOL_ROOT || ".",
+          "node_modules/typescript/package.json",
+        ),
       ].map((path) => {
         try {
           const s = statSync(path, { bigint: true });
@@ -95,17 +123,25 @@ export async function serveMcp(
   }
 
   async function collect(
+    runtime: Runtime,
     plan: Revision,
     signal: AbortSignal,
+    deadline: number,
   ): Promise<readonly [Evidence, Evidence]> {
     const lintMetrics = {},
       typeMetrics = {};
     const [lint, typesResult] = await Promise.all([
       check(process.env.GUARDIAN_LINT !== "off", plan.generation, () =>
-        lintDiagnostics(lintMetrics, signal),
+        lintDiagnostics(runtime, lintMetrics, signal, deadline),
       ),
       check(process.env.GUARDIAN_TYPES !== "off", plan.generation, async () => {
-        for (const path of ["node_modules/typescript", "tsconfig.json"])
+        for (const path of [
+          join(
+            process.env.GUARDIAN_TOOL_ROOT || ".",
+            "node_modules/typescript",
+          ),
+          "tsconfig.json",
+        ])
           if (!existsSync(path)) {
             types.close();
             throw Error("Missing " + path);
@@ -113,7 +149,7 @@ export async function serveMcp(
         const response = await types.request<{
           diagnostics: Diagnostic[];
           metrics: object;
-        }>("guardian/check", { plan }, signal);
+        }>("guardian/check", { plan }, signal, deadline);
         Object.assign(typeMetrics, response.metrics);
         return response.diagnostics;
       }),
@@ -126,10 +162,16 @@ export async function serveMcp(
 
   async function verify(method: string, args: object, signal: AbortSignal) {
     const start = performance.now();
+    const deadline =
+      "deadline" in args && typeof args.deadline === "number"
+        ? args.deadline
+        : now() + 88_000;
     try {
       if (method === "bunTest/coverage")
-        return await tests.request<TestResult>(method, args, signal);
-      const key = toolKey();
+        return await tests.request<TestResult>(method, args, signal, deadline);
+      const runtime = await bunRuntime(signal, deadline);
+      if (!runtime) throw Error(missingRuntime);
+      const key = toolKey(runtime);
       if (
         cache &&
         (cache.tools !== key || (cache.types.required && !types.active))
@@ -139,8 +181,9 @@ export async function serveMcp(
       }
       const plan = await tests.request<Revision>(
         "bunTest/prepare",
-        { base: cache?.token },
+        { base: cache?.token, runtime: runtime.key },
         signal,
+        deadline,
       );
       if (!plan?.token || !plan.fingerprint) throw Error("Invalid preparation");
       const reuse =
@@ -154,6 +197,7 @@ export async function serveMcp(
             method,
             { ...args, preparedGeneration: plan.generation, token: plan.token },
             signal,
+            deadline,
           )
           .then((result) => ({ result, elapsed: performance.now() - start }));
       const [{ result, elapsed }, [lint, typeCheck]] = await scheduleChecks(
@@ -164,7 +208,7 @@ export async function serveMcp(
                 { ...cache.lint, durationMs: 0, metrics: undefined },
                 { ...cache.types, durationMs: 0, metrics: undefined },
               ] as const)
-            : collect(plan, signal),
+            : collect(runtime, plan, signal, deadline),
         process.env.GUARDIAN_SERIAL_PROVIDERS === "1",
       );
       if (!result?.status) throw Error("Invalid test LSP result");
@@ -186,7 +230,14 @@ export async function serveMcp(
       const providers = { tests: testEvidence, lint, types: typeCheck };
       const all: Evidence[] = Object.values(providers);
       const checked = performance.now();
-      const fence = await tests.request<Revision>("bunTest/fence", {}, signal);
+      // A version-manager shim can edit the project. Fence after its last run.
+      const finalRuntime = await bunRuntime(signal, deadline);
+      const fence = await tests.request<Revision>(
+        "bunTest/fence",
+        { runtime: finalRuntime?.key },
+        signal,
+        deadline,
+      );
       const stale =
         result.status === "STALE" ||
         result.generation !== plan.generation ||
@@ -196,7 +247,7 @@ export async function serveMcp(
           !types.active) ||
         fence.token !== plan.token ||
         fence.fingerprint !== plan.fingerprint ||
-        key !== toolKey();
+        key !== toolKey(finalRuntime);
       if (stale) {
         cache = undefined;
         types.close();
@@ -210,9 +261,14 @@ export async function serveMcp(
         cache = undefined;
       else cache = { token: plan.token, tools: key, lint, types: typeCheck };
       const status = verdict(all);
+      // An empty or invalid selection says nothing about other suites.
+      const emptySelection =
+        result.selected === 0 &&
+        result.status === "ERROR" &&
+        [lint, typeCheck].every((p) => !p.required || p.state === "PASS");
       const workspaceStatus = stale
         ? "STALE"
-        : status !== "PASS"
+        : status !== "PASS" && !emptySelection
           ? status
           : (result.workspaceStatus ?? status);
       return {
@@ -241,7 +297,7 @@ export async function serveMcp(
           status === "PASS" || status === "FAIL"
             ? result.verifiedGeneration
             : null,
-        activeLsps: ["bun:test", "oxlint", "typescript"].filter((_, i) =>
+        activeLsps: ["bun:test", "bun:lint", "typescript"].filter((_, i) =>
           ["PASS", "FAIL", "RUNNING", "STALE"].includes(all[i].state),
         ),
         diagnostics: all.flatMap((p) => p.diagnostics),
@@ -372,6 +428,7 @@ export async function serveMcp(
       reused,
       pending,
       selectionReason,
+      skippedTargets: value.skippedTargets,
       providersReused,
       providers: Object.fromEntries(
         Object.entries(value.providers as Record<string, Evidence>).map(
@@ -403,7 +460,8 @@ export async function serveMcp(
     await tests.request("bunTest/prepare", {});
   });
   tests.onInvalidate = (file, affected) => interests.invalidate(file, affected);
-  const verifier = shared ?? new VerificationQueue(handle, interests);
+  const verifier =
+    shared ?? new VerificationQueue(handle, interests, profileClock());
   const lifetime = new AbortController();
   const resources = new EvidenceResources();
   const streams = createStreams({
@@ -424,21 +482,26 @@ export async function serveMcp(
     shared && process.env.GUARDIAN_TELEMETRY === "1"
       ? recorder(shared.analytics)
       : localAnalytics;
+  function fail(error: unknown) {
+    if (lifetime.signal.aborted) return;
+    reportTransportError(error);
+    stop();
+  }
+  const output = orderedWriter<object>(
+    send ??
+      ((message) => writeChunk(process.stdout, JSON.stringify(message) + "\n")),
+    fail,
+  );
   const { dispatch, stop: stopRequests } = createDispatcher({
     analytics,
-    send: analytics
-      ? async (message) => {
-          const bytes = await send(message);
-          if ("method" in message && typeof message.method === "string")
-            analytics.record(message.method, "ok", 0, bytes);
-          return bytes;
-        }
-      : send,
+    build: native ? "compiled" : "source",
+    send: output.send,
     initialize: () => shared?.initialize(),
-    request: (method, args, signal) => verifier.request(method, args, signal),
+    request: (method, args, signal) =>
+      verifier.request(method, { ...args, deadline: now() + 88_000 }, signal),
     compact,
     capabilities: {
-      resources: { subscribe: true },
+      resources: {},
       extensions: {
         [eventsExtension]: {},
         [taskExtension]: taskCapabilities,
@@ -465,16 +528,15 @@ export async function serveMcp(
         const result = resources.read(ctx.params.uri, ctx.modern);
         if (result) return result;
       }
+      let skill;
       try {
-        return (
-          skillRequest(ctx.method, ctx.params) ??
-          (await streams.extension(ctx, emit))
-        );
+        skill = skillRequest(ctx.method, ctx.params);
       } catch (error) {
         if (error instanceof RangeError)
           throw new RpcError(-32602, error.message);
         throw error;
       }
+      return skill ?? (await streams.extension(ctx, emit));
     },
     format(ctx, value, args) {
       if (!args.brief) return;
@@ -492,6 +554,8 @@ export async function serveMcp(
   });
 
   function stop() {
+    if (lifetime.signal.aborted) return;
+    output.close();
     lifetime.abort();
     streams.close();
     stopRequests();
@@ -507,29 +571,40 @@ export async function serveMcp(
   } else if (process.argv.includes("--guardian-owner")) {
     await serveShared(entry, handle, stop, undefined, interests);
   } else {
-    for (const signal of ["SIGTERM", "SIGINT"] as const) {
-      lifecycle?.once(signal, () => {
-        stop();
-        if (localAnalytics)
-          void localAnalytics.close().then(lifecycle.exit.bind(lifecycle, 0));
-        else lifecycle.exit(0);
-      });
+    const unwatch = send ? undefined : watchOutput(stop, fail);
+    const terminate = () => {
+      stop();
+      void finish().then(() => lifecycle?.exit(0));
+    };
+    async function finish() {
+      await Promise.all([localAnalytics?.close(), tests.exited, types.exited]);
     }
+    for (const signal of ["SIGTERM", "SIGINT"] as const)
+      lifecycle?.once(signal, terminate);
     const decoder = new TextDecoder();
     let buffer = "";
     try {
-      for await (const chunk of input ?? Bun.stdin.stream()) {
+      for await (const chunk of readInput(
+        input ?? Bun.stdin.stream(),
+        lifetime.signal,
+      )) {
         buffer += decoder.decode(chunk, { stream: true });
         let end;
         while ((end = buffer.indexOf("\n")) >= 0) {
           const line = buffer.slice(0, end).trim();
           buffer = buffer.slice(end + 1);
           if (line) await dispatch(line, serial);
+          if (lifetime.signal.aborted) break;
         }
       }
     } finally {
       stop();
-      await localAnalytics?.close();
+      unwatch?.();
+      if (lifecycle === process) {
+        process.off("SIGTERM", terminate);
+        process.off("SIGINT", terminate);
+      }
+      await finish();
     }
   }
 }
@@ -543,7 +618,9 @@ if (import.meta.main) {
     try {
       if (process.argv[2] === "status") process.env.GUARDIAN_SHARED ??= "1";
       const result = await command(process.argv.slice(2), serveMcp);
-      console.log(JSON.stringify(result, null, 2));
+      console.log(
+        typeof result === "string" ? result : JSON.stringify(result, null, 2),
+      );
       if (
         result &&
         typeof result === "object" &&

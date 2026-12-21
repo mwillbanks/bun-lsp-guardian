@@ -8,6 +8,7 @@ import {
   branch,
   tests,
 } from "../../tests/e2e/consumer";
+import { benchLintArgs } from "./generate";
 import { connect } from "../../tests/integration/mcp-client";
 import { readFileSync, rmSync, mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,7 +74,7 @@ async function native(coverage: boolean, targeted = false) {
                 ).map((file) => "./" + file)
               : []),
           ],
-          [join(root, "node_modules/.bin/oxlint"), "--format=json", "."],
+          [process.execPath, ...benchLintArgs],
           [
             process.execPath,
             join(root, "node_modules/typescript/bin/tsc"),

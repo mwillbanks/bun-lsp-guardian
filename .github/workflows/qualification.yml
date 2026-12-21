@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run reference > reference.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -33,11 +33,14 @@ jobs:
           name: guardian-lcov
           path: coverage/**/lcov.info
           if-no-files-found: error
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - run: vale sync
       - run: bun run hooks:test
       - run: bun run typecheck
-      - run: bun run lint
+      - name: Verify built-in lint without a project binary
+        run: |
+          test ! -e node_modules/.bin/oxlint
+          bun run lint
       - run: bun run skills:check
       - run: bun run pack:check --output guardian.tgz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -59,7 +62,7 @@ jobs:
         with:
           name: guardian-lcov
           path: coverage
-      - uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: true
           directory: coverage
@@ -70,10 +73,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, target: linux-glibc-x64 }
-          - { os: ubuntu-24.04-arm, target: linux-glibc-arm64 }
-          - { os: macos-15-intel, target: darwin-x64 }
-          - { os: macos-15, target: darwin-arm64 }
+          - {
+              os: ubuntu-24.04,
+              target: linux-glibc-x64,
+              compiler: bun-linux-x64,
+            }
+          - {
+              os: ubuntu-24.04-arm,
+              target: linux-glibc-arm64,
+              compiler: bun-linux-arm64,
+            }
+          - { os: macos-15-intel, target: darwin-x64, compiler: bun-darwin-x64 }
+          - { os: macos-15, target: darwin-arm64, compiler: bun-darwin-arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -82,21 +93,34 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: reference-${{ github.sha }}
-      - run: bun run build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qualified-package
+      - name: Build and qualify native compiler profiles on the matching host
+        run: bun tests/protocol/profiles.ts ${{ matrix.compiler }} ${{ matrix.target }} guardian.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: compiler-reports-${{ matrix.target }}
+          path: bin/profiles/${{ matrix.target }}
+          if-no-files-found: error
       - run: bun run qualify
       - run: bun run qualify:native
-      - run: tar -czf guardian-${{ matrix.target }}.tar.gz -C bin mcp-lsp-bridge
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-${{ matrix.target }}
-          path: guardian-${{ matrix.target }}.tar.gz
+          name: native-bytecode-${{ matrix.target }}
+          path: bin/guardian-${{ matrix.target }}.tar.gz
           if-no-files-found: error
-      - run: bun tests/protocol/distribution.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-aot-${{ matrix.target }}
+          path: bin/guardian-aot-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
       - run: bun tests/protocol/symlinks.ts
       - run: bun tests/protocol/sharing.ts
       - if: matrix.target == 'linux-glibc-x64'
@@ -126,7 +150,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run build
       - run: GUARDIAN_SHARED=1 bun run benchmark ${{ matrix.size }} 30 --controls --serial

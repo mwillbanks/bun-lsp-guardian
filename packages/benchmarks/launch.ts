@@ -33,7 +33,6 @@ async function prepare(dir: string) {
   ).json();
   const tools = {
     typescript: deps.typescript,
-    oxlint: deps.oxlint,
     "@types/bun": deps["@types/bun"],
   };
   await Bun.write(

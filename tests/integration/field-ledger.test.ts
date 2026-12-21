@@ -6,6 +6,7 @@ import {
   prepareSession,
 } from "../../packages/benchmarks/field/schedule";
 import { setupObserver } from "../../packages/benchmarks/field/observe";
+import { benchLintArgs } from "../../packages/benchmarks/generate";
 import { connect } from "./mcp-client";
 
 test("completed affected suites count even with pending workspace coverage", async () => {
@@ -88,10 +89,11 @@ test("filtered loads, edits, failures, script children and native checks", async
     );
     expect(run("bun", "test", "./packages/p0/leaf0.test.ts").exitCode).toBe(0);
     expect(run("bun", "run", "tsc", "--noEmit").exitCode).toBe(0);
-    expect(run("oxlint", ".").exitCode).toBe(0);
+    expect(run("bun", ...benchLintArgs).exitCode).toBe(0);
     const ledger = observer.collect();
     expect(ledger.duplicateSuites).toBe(1);
     expect(ledger.starts).toBe(fixture.total + 5);
+    expect(ledger.linterRuns).toBe(1);
     expect(ledger.failures).toBe(3);
     expect(ledger.processFailures).toBe(3);
     expect(

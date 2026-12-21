@@ -1,6 +1,12 @@
 export type Fields = Record<string, unknown>;
 export const modernVersion = "2026-07-28";
-export const supportedVersions = [modernVersion, "2025-11-25", "2024-11-05"];
+export const supportedVersions = [
+  modernVersion,
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+];
 export const serverInfo = { name: "mcp-lsp-bridge", version: "1.0.0" };
 export class RpcError extends Error {
   constructor(

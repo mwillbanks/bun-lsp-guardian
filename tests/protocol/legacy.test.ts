@@ -13,14 +13,24 @@ async function exchange(...requests: object[]) {
   const shared = process.env.GUARDIAN_SHARED;
   delete process.env.GUARDIAN_SHARED;
   try {
-    await serveMcp(input(), async (message) => replies.push(message));
+    await serveMcp(
+      input(),
+      async (message) => replies.push(message),
+      undefined,
+      true,
+    );
   } finally {
     if (shared !== undefined) process.env.GUARDIAN_SHARED = shared;
   }
   return replies;
 }
 
-for (const protocolVersion of ["2024-11-05", "2025-11-25"])
+for (const protocolVersion of [
+  "2024-11-05",
+  "2025-03-26",
+  "2025-06-18",
+  "2025-11-25",
+])
   test("legacy handshake " + protocolVersion, async () => {
     const replies = await exchange(
       {
@@ -33,11 +43,35 @@ for (const protocolVersion of ["2024-11-05", "2025-11-25"])
         },
       },
       { method: "notifications/initialized" },
-      { method: "ping", id: 2 },
+      { method: "tools/list", id: 2 },
+      { method: "resources/list", id: 3 },
+      { method: "resources/templates/list", id: 4 },
+      { method: "resources/templates/list", id: 5, params: { cursor: "more" } },
+      { method: "resources/templates/unknown", id: 6 },
+      { method: "resources/subscribe", id: 7, params: { uri: "unknown" } },
+      { method: "resources/unsubscribe", id: 8, params: { uri: "unknown" } },
     );
-    expect(replies).toHaveLength(2);
+    expect(replies).toHaveLength(8);
     expect(replies[0]).toMatchObject({
-      result: { protocolVersion, capabilities: { tools: {} } },
+      result: {
+        protocolVersion,
+        capabilities: { tools: {}, resources: { subscribe: true } },
+      },
     });
-    expect(replies[1]).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
+    expect(replies[1]).toMatchObject({
+      id: 2,
+      result: { tools: expect.any(Array) },
+    });
+    expect(replies[2]).toMatchObject({
+      id: 3,
+      result: { resources: expect.any(Array) },
+    });
+    expect(replies[3]).toMatchObject({
+      id: 4,
+      result: { resourceTemplates: [] },
+    });
+    expect(replies[4]).toMatchObject({ id: 5, error: { code: -32602 } });
+    expect(replies[5]).toMatchObject({ id: 6, error: { code: -32601 } });
+    expect(replies[6]).toMatchObject({ id: 7, error: { code: -32602 } });
+    expect(replies[7]).toMatchObject({ id: 8, error: { code: -32602 } });
   });

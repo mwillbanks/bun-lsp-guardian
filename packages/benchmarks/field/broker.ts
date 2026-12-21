@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { modernVersion } from "../../guardian/src/mcp/protocol";
 import { eventsExtension } from "../../guardian/src/mcp/events";
-import { snapshot } from "../../guardian/src/workspace/inventory";
+import { createEffectiveInventory } from "../../guardian/src/workspace/graph";
 import { delta } from "../../opencode-guardian/src/delivery";
 import { execute, type Driver } from "./actors";
 import { isRecord } from "./usage";
@@ -66,6 +66,7 @@ export function withBroker(
         stderr: "ignore",
       });
       const mailbox = join(f.cache, "receipts");
+      const inventory = createEffectiveInventory(f.root);
       const active = Promise.withResolvers<void>();
       let failure: unknown;
       let closing = false;
@@ -82,7 +83,7 @@ export function withBroker(
               active.resolve();
             }
             if (method === "notifications/events/event")
-              publishReceipt(mailbox, params, snapshot(f.root).fingerprint);
+              publishReceipt(mailbox, params, inventory.scan().fingerprint);
           }
           if (!closing) throw Error("Guardian stream closed");
         } catch (error) {
@@ -179,6 +180,7 @@ export function withFinalization(
         "\nHost-managed verification is active. Guardian checks changed files at handoff and finalization. Use tools only for feedback needed to proceed.\n",
       );
       const mailbox = join(f.cache, "receipts");
+      const inventory = createEffectiveInventory(f.root);
       let session: ReturnType<typeof acceptanceSession> | undefined;
       const broker = await openBroker(
         guardian,
@@ -188,7 +190,7 @@ export function withFinalization(
         (params) => {
           session?.event(params);
           if (params)
-            publishReceipt(mailbox, params, snapshot(f.root).fingerprint);
+            publishReceipt(mailbox, params, inventory.scan().fingerprint);
           else rmSync(mailbox, { force: true });
         },
       );
@@ -211,7 +213,13 @@ export function withFinalization(
               },
             }
           : broker;
-        session = acceptanceSession(f.root, client, roles, f.digest);
+        session = acceptanceSession(
+          f.root,
+          client,
+          roles,
+          f.digest,
+          inventory.scan,
+        );
         sessions.set(f, { session, concurrent: 0 });
       } catch (error) {
         await broker.close();

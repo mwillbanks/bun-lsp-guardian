@@ -1,5 +1,6 @@
-import * as ts from "typescript/unstable/ast";
-import { API } from "typescript/unstable/async";
+import * as ts from "typescript/ast";
+import { API } from "typescript/async";
+import { createFileSystemWithLib } from "typescript/fs";
 import { existsSync } from "node:fs";
 import { dirname, join, normalize, resolve } from "node:path";
 
@@ -11,20 +12,17 @@ export async function violations(
     ? Object.keys(virtual)
     : [...new Bun.Glob("tests/**/*.ts").scanSync(".")];
   const sources = new Map<string, ts.SourceFile>();
-  const inputs = new Map(
-    Object.entries(virtual ?? {}).map(([path, code]) => [resolve(path), code]),
-  );
-  const api = new API({
-    cwd: process.cwd(),
-    fs: virtual
-      ? {
-          readFile: (p) => inputs.get(p),
-          fileExists: (p) => inputs.has(p) || undefined,
-        }
-      : undefined,
-  });
+  const api = new API({ cwd: process.cwd() });
   try {
-    const snapshot = await api.updateSnapshot({
+    const snapshot = await api.createSnapshot({
+      fileSystem: virtual
+        ? createFileSystemWithLib(
+            Object.entries(virtual).map(([path, code]) => [
+              resolve(path),
+              code,
+            ]),
+          )
+        : undefined,
       openFiles: paths.map((p) => resolve(p)),
     });
     try {

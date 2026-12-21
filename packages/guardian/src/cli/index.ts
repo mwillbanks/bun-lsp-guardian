@@ -1,3 +1,6 @@
+import { installer, conflictPrompt } from "./installer";
+import { listClients } from "./catalog";
+import { dockerProfile } from "./docker";
 import { homedir } from "node:os";
 import { analytics } from "./analytics";
 import { configure, doctor, type Context } from "./config";
@@ -46,9 +49,53 @@ export async function command(
     root: process.cwd(),
     env: process.env,
     which: Bun.which,
+    decide: conflictPrompt(),
   },
 ) {
-  const [name, ...args] = argv;
+  const [name, ...raw] = argv;
+  const args = raw.filter((x) => x !== "--json");
+  if (name === "setup") {
+    if (
+      raw.includes("--json") ||
+      c.env.AI === "1" ||
+      !process.stdin.isTTY ||
+      !process.stdout.isTTY
+    )
+      c = { ...c, decide: undefined };
+    else if (args.every((x) => x === "--project" || x === "--dry-run"))
+      return installer(c, args);
+  }
+  if (
+    (name === "clients" && !args.length) ||
+    ((name === "setup" || name === "remove") &&
+      !args.includes("--client") &&
+      args.every((x) => x === "--project"))
+  ) {
+    const clients = listClients(c);
+    const project = args.includes("--project");
+    const detected = clients
+      .filter((x) => x.detected && (project ? x.project : x.global))
+      .map((x) => x.id);
+    const action =
+      "guardian " +
+      (name === "remove" ? "remove" : "setup") +
+      (project ? " --project" : "") +
+      " --client ";
+    return {
+      detected,
+      install: action + "all",
+      select: action + (detected.slice(0, 2).join(",") || "ID"),
+      docker:
+        "guardian docker " +
+        (name === "remove" ? "remove" : "setup") +
+        " --profile ID",
+      clients:
+        name === "clients"
+          ? clients
+          : clients.filter((x) => x.detected || "stage" in x),
+    };
+  }
+  if (name === "docker") return dockerProfile(c, args);
   if (name === "setup" || name === "remove")
     return configure(c, args, name === "remove");
   if (name === "doctor" && !args.length) return doctor(c);
@@ -58,7 +105,10 @@ export async function command(
   if (name === "--help" || name === "help")
     return {
       commands: [
-        "setup|remove [--client codex|claude|opencode|all] [--dry-run] [--project]",
+        "clients",
+        "docker setup|remove --profile ID [--image IMAGE] [--dry-run]",
+        "setup [--json] [--client ID,ID|all] [--existing skip|migrate|replace] [--dry-run] [--project]",
+        "remove [--client ID,ID|all] [--dry-run] [--project]",
         "doctor",
         "status [changed paths...]",
         "skills list",

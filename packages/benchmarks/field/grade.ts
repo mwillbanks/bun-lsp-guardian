@@ -1,3 +1,4 @@
+import { benchLintArgs } from "../generate";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Fixture, Scenario } from "./contract";
@@ -111,7 +112,7 @@ export async function check(
       )
     ).code;
   const types = (await run("node_modules/.bin/tsc", "--noEmit")) === 0;
-  const lint = (await run("node_modules/.bin/oxlint", ".")) === 0;
+  const lint = (await run(process.execPath, ...benchLintArgs)) === 0;
   const tests = (await run(process.execPath, "test")) === 0;
   const expected =
     scenario === "handoff"

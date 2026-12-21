@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 import { openBroker } from "./broker";
 import { acceptanceSession } from "./session";
-import { snapshot } from "../../guardian/src/workspace/inventory";
 import { brief } from "../../guardian/src/mcp/receipts";
 
 export async function accept(command: string[], signal: AbortSignal) {
@@ -15,7 +14,6 @@ export async function accept(command: string[], signal: AbortSignal) {
     session?.event(event),
   );
   try {
-    const before = snapshot(root).fingerprint;
     session = acceptanceSession(root, broker, ["signoff"], crypto.randomUUID());
     const child = Bun.spawn(command, {
       stdin: "inherit",
@@ -26,7 +24,7 @@ export async function accept(command: string[], signal: AbortSignal) {
     });
     const code = await child.exited;
     if (code !== 0) return code;
-    if (before === snapshot(root).fingerprint) {
+    if (!session.hasChanges()) {
       console.error("No changed Guardian inputs; no verification claimed.");
       return 0;
     }

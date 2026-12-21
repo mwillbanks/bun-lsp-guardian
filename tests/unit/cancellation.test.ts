@@ -5,13 +5,18 @@ test("equivalent queued statuses protect work but obtain their own revision", as
   const started = Promise.withResolvers<AbortSignal>();
   const gate = Promise.withResolvers<void>();
   let revision = 1;
-  const queue = new VerificationQueue(async (method, _, signal) => {
-    if (method === "details") return { historical: true };
-    const prepared = revision;
-    started.resolve(signal);
-    await gate.promise;
-    return { prepared };
-  });
+  let now = 0;
+  const queue = new VerificationQueue(
+    async (method, _, signal) => {
+      if (method === "details") return { historical: true };
+      const prepared = revision;
+      started.resolve(signal);
+      await gate.promise;
+      return { prepared };
+    },
+    undefined,
+    () => now,
+  );
   const owner = new AbortController();
   const subscriber = new AbortController();
   const first = queue.request(
@@ -32,8 +37,9 @@ test("equivalent queued statuses protect work but obtain their own revision", as
     historical: true,
   });
   await expect(first).rejects.toThrow();
+  now = 17;
   gate.resolve();
-  expect(await second).toEqual({ prepared: 2 });
+  expect(await second).toEqual({ prepared: 2, queueMs: 17 });
 });
 
 for (const method of ["bunTest/run", "bunTest/status"]) {

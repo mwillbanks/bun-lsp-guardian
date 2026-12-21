@@ -13,6 +13,78 @@ export function openAnalyticsReader(path: string) {
   }
 }
 
+function analyticsColumns(db: Database) {
+  return db
+    .query<{ name: string }, []>("PRAGMA table_info(events)")
+    .all()
+    .map((column) => column.name);
+}
+
+const eventJoin =
+  " LEFT JOIN event_context ON event_context.event_rowid = events.rowid AND event_context.event_session = events.session";
+
+function hasContext(db: Database) {
+  return !!db
+    .query(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'event_context'",
+    )
+    .get();
+}
+
+export interface AnalyticsEventRow {
+  ts: number;
+  session: string;
+  operation: string;
+  outcome: string;
+  ms: number;
+  bytes: number;
+  executed: number | null;
+  reused: number | null;
+  dropped: number;
+  client?: string | null;
+  call_key?: string | null;
+  stage?: string | null;
+  reason?: string | null;
+  build?: string | null;
+  protocol?: string | null;
+}
+
+export function readAnalyticsEvents(
+  db: Database,
+  columns = analyticsColumns(db),
+  contextual = hasContext(db),
+) {
+  const extras = [
+    "request_key",
+    "owner_key",
+    "revision_key",
+    "client",
+    "types_reset",
+  ]
+    .filter((name) => columns.includes(name))
+    .map((name) => "," + name)
+    .join("");
+  const metadata = contextual ? ",call_key,stage,reason,build,protocol" : "";
+  const from = contextual ? "events" + eventJoin : "events";
+  return db
+    .query<AnalyticsEventRow, []>(
+      `SELECT ts,session,operation,outcome,ms,bytes,executed,reused,dropped${extras}${metadata} FROM ${from} ORDER BY events.rowid`,
+    )
+    .all();
+}
+
+const requestCounts = `
+  , count(distinct call_key) FILTER (WHERE stage != 'notification') AS requests
+  , count(distinct call_key) FILTER (WHERE stage = 'discovery') AS discovery
+  , count(distinct call_key) FILTER (WHERE stage = 'transport') AS transport
+  , count(distinct call_key) FILTER (WHERE reason = 'disconnected') AS disconnections
+  , count(distinct call_key) FILTER (WHERE stage IN ('execution', 'verification')) AS executions
+  , count(distinct call_key) FILTER (WHERE outcome = 'cancelled') AS cancellations
+  , count(distinct call_key) FILTER (WHERE stage = 'verification') AS verdicts
+  , count(distinct call_key) FILTER (WHERE reason = 'verified') AS verified_outcomes
+  , count(*) FILTER (WHERE stage IS NULL) AS legacy_events
+`;
+
 export function analytics(home: string, args: string[]) {
   const rest = args.slice();
   if (rest.at(-2) === "--format" && rest.at(-1) === "json") rest.splice(-2);
@@ -38,30 +110,13 @@ export function analytics(home: string, args: string[]) {
     );
   const db = openAnalyticsReader(path);
   try {
-    const columns = db
-      .query<{ name: string }, []>("PRAGMA table_info(events)")
-      .all()
-      .map((c) => c.name);
+    const columns = analyticsColumns(db);
     const keyed = columns.includes("request_key");
+    const contextual = hasContext(db);
     const aggregate =
-      "count(*) events, count(distinct session) sessions, sum(executed) executed, sum(reused) reused, sum(dropped) dropped, sum(bytes) bytes";
-    if (mode === "export")
-      return db
-        .query(
-          "SELECT ts,session,operation,outcome,ms,bytes,executed,reused,dropped" +
-            [
-              "request_key",
-              "owner_key",
-              "revision_key",
-              "client",
-              "types_reset",
-            ]
-              .filter((k) => columns.includes(k))
-              .map((k) => "," + k)
-              .join("") +
-            " FROM events ORDER BY rowid",
-        )
-        .all();
+      "count(*) events, count(distinct session) sessions, sum(executed) executed, sum(reused) reused, sum(dropped) dropped, sum(bytes) bytes" +
+      (contextual ? requestCounts : "");
+    if (mode === "export") return readAnalyticsEvents(db, columns, contextual);
     if (mode === "duplicates") {
       if (!keyed) throw Error("No request fingerprints in this database");
       return db
@@ -84,6 +139,7 @@ export function analytics(home: string, args: string[]) {
           (group ? group + "," : "") +
           aggregate +
           " FROM events" +
+          (contextual ? eventJoin : "") +
           (group ? " GROUP BY " + group : ""),
       )
       .all();

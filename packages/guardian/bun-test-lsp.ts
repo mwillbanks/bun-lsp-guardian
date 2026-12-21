@@ -3,6 +3,14 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { frame, Frames } from "./src/lsp/client";
+import { bunRuntime } from "./src/runtime";
+import {
+  orderedWriter,
+  readInput,
+  reportTransportError,
+  watchOutput,
+  writeChunk,
+} from "./src/transport";
 import {
   Coordinator,
   type VerificationRequest,
@@ -12,22 +20,34 @@ import type { Failure } from "./src/test/results";
 
 export async function serveLsp(
   input?: AsyncIterable<Uint8Array>,
-  write = (value: Uint8Array) => {
-    process.stdout.write(value);
-  },
+  write?: (value: Uint8Array) => void | Promise<void | number> | number,
   bridged = process.argv.includes("--bridged"),
   lifecycle: Pick<NodeJS.Process, "once" | "exit"> | undefined = input
     ? undefined
     : process,
 ) {
   const root = realpathSync(process.cwd());
-  const coordinator = new Coordinator(root);
+  // Version-manager shims can change the selected runtime without changing PATH or inode.
+  let runtime: string | undefined;
+  const coordinator = new Coordinator(root, undefined, {
+    environment: () => ({ ...process.env, GUARDIAN_TEST_RUNTIME: runtime }),
+  });
   const published = new Set<string>();
   const pending = new Map<number | string, AbortController>();
   let closing = false;
 
+  const lifetime = new AbortController();
+  const output = orderedWriter<Uint8Array>(
+    write ?? ((value) => writeChunk(process.stdout, value)),
+    fail,
+  );
   function send(payload: object) {
-    write(frame({ jsonrpc: "2.0", ...payload }));
+    if (!closing) void output.send(frame({ jsonrpc: "2.0", ...payload }));
+  }
+  function fail(error: unknown) {
+    if (lifetime.signal.aborted) return;
+    reportTransportError(error);
+    void stop();
   }
 
   function publish(failures: Failure[]) {
@@ -63,6 +83,17 @@ export async function serveLsp(
 
   async function verify(request: VerificationRequest) {
     watcher.cancel();
+    if (
+      !bridged ||
+      request.kind === "coverage" ||
+      request.preparedGeneration === undefined
+    )
+      request.probeRuntime = async (signal, deadline) => {
+        const tool = await bunRuntime(signal, deadline);
+        runtime = tool?.key;
+        return runtime;
+      };
+    else request.admittedRuntime = runtime;
     const result = await coordinator.verify(request);
     if (result.status !== "STALE" && !closing && !bridged)
       publish(result.failingTests);
@@ -91,6 +122,7 @@ export async function serveLsp(
         });
       return true;
     },
+    (file) => coordinator.tracksDependency(file),
   );
 
   const session = crypto.randomUUID();
@@ -119,9 +151,18 @@ export async function serveLsp(
   }
 
   function close() {
-    if (!closing) watcher.close();
-    closing = true;
+    if (!closing) {
+      closing = true;
+      watcher.close();
+      for (const controller of pending.values()) controller.abort();
+    }
     return coordinator.close();
+  }
+
+  function stop() {
+    output.close();
+    lifetime.abort();
+    return close();
   }
 
   interface Request {
@@ -132,7 +173,9 @@ export async function serveLsp(
       files?: string[];
       scope?: "affected";
       base?: string;
+      runtime?: string;
       preparedGeneration?: number;
+      deadline?: number;
       token?: string;
     };
   }
@@ -142,13 +185,14 @@ export async function serveLsp(
       return;
     }
     if (method === "exit") {
-      await close();
+      await stop();
       lifecycle?.exit(0);
       return;
     }
+    if (closing) return;
     if (method === "shutdown") {
       await close();
-      send({ id, result: null });
+      await output.send(frame({ jsonrpc: "2.0", id, result: null }));
       return;
     }
     if (method === "initialize") {
@@ -181,6 +225,10 @@ export async function serveLsp(
       (method === "bunTest/prepare" || method === "bunTest/fence")
     ) {
       try {
+        // Subscription setup prepares the watcher without admitting a runtime.
+        // A failed final probe also omits the key, but must invalidate admission.
+        if (method === "bunTest/fence" || params?.runtime !== undefined)
+          runtime = params?.runtime;
         send({ id, result: prepare(params?.base, method === "bunTest/fence") });
       } catch (error) {
         send({ id, error: { code: -32603, message: String(error) } });
@@ -222,6 +270,7 @@ export async function serveLsp(
           kind,
           files,
           scope: params?.scope,
+          deadline: bridged ? params?.deadline : undefined,
           signal: controller.signal,
           ...(bridged && params?.token
             ? {
@@ -251,18 +300,28 @@ export async function serveLsp(
   }
 
   // Provider shutdown must abort and reap the native test runner before exit.
-  for (const signal of ["SIGTERM", "SIGINT"] as const) {
-    lifecycle?.once(signal, () => {
-      void close().finally(() => lifecycle.exit(0));
-    });
-  }
+  const unwatch = write ? undefined : watchOutput(() => void stop(), fail);
+  const terminate = () => void stop().then(() => lifecycle?.exit(0), fail);
+  for (const signal of ["SIGTERM", "SIGINT"] as const)
+    lifecycle?.once(signal, terminate);
   const frames = new Frames();
   try {
-    for await (const chunk of input ?? Bun.stdin.stream()) {
-      for (const message of frames.push(chunk)) void dispatch(message);
+    for await (const chunk of readInput(
+      input ?? Bun.stdin.stream(),
+      lifetime.signal,
+    )) {
+      for (const message of frames.push(chunk)) {
+        if (lifetime.signal.aborted) break;
+        void dispatch(message).catch(fail);
+      }
     }
   } finally {
-    await close();
+    unwatch?.();
+    if (lifecycle === process) {
+      process.off("SIGTERM", terminate);
+      process.off("SIGINT", terminate);
+    }
+    await stop();
   }
 }
 

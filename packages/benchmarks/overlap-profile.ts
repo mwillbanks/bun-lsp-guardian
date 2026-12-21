@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { realpathSync } from "node:fs";
 import { Session } from "../guardian/src/lsp/client";
 import { snapshot } from "../guardian/src/workspace/inventory";
-import { generate } from "./generate";
+import { benchLintArgs, generate } from "./generate";
 import { edit } from "./workloads";
 
 const rows = [];
@@ -48,16 +48,12 @@ for (let trial = 0; trial < 4; trial++) {
           executedFiles: string[];
         }>("bunTest/status");
         if (!parallel) await evidence;
-        const lint = Bun.spawn(
-          [
-            resolve(root, "node_modules/.bin/oxlint"),
-            "--format=json",
-            "--ignore-pattern",
-            "**/node_modules/**",
-            ".",
-          ],
-          { cwd: root, stdout: "pipe", stderr: "inherit", timeout: 60000 },
-        );
+        const lint = Bun.spawn([process.execPath, ...benchLintArgs], {
+          cwd: root,
+          stdout: "pipe",
+          stderr: "inherit",
+          timeout: 60000,
+        });
         const [result, diagnostics, code, report] = await Promise.all([
           evidence,
           types.request<unknown[]>("guardian/check"),

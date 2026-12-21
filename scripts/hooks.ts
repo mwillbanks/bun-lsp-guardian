@@ -137,6 +137,8 @@ export function verify(mode: string, base?: string, head?: string) {
     function check(...args: string[]) {
       process.stdout.write(run(args, cwd, childEnv));
     }
+    // Lint the complete repository scope, including for deletions and config-only changes.
+    if (mode !== "code") check("bun", "run", "lint");
     if (mode === "code") {
       childEnv.GIT_DIR = run(["git", "rev-parse", "--absolute-git-dir"]).trim();
       childEnv.GIT_WORK_TREE = cwd;

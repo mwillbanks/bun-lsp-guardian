@@ -1,0 +1,263 @@
+# Snapshot: https://install.apicommons.org/clients.json
+# Guardian overrides add local paths, executable names and aliases.
+# Entries without a safe target are informational only.
+
+[cursor]
+app = "Cursor"
+name = "Cursor"
+transports = ["stdio", "http", "sse"]
+docs = "https://cursor.com/docs/mcp"
+format = "json"
+style = "default"
+root = "mcpServers"
+mac = "~/.cursor/mcp.json"
+windows = "%USERPROFILE%\\.cursor\\mcp.json"
+linux = "~/.cursor/mcp.json"
+bins = ["cursor", "cursor-agent"]
+project = ".cursor/mcp.json"
+
+[vscode]
+app = "Visual Studio Code"
+name = "VS Code"
+transports = ["stdio", "http", "sse"]
+docs = "https://code.visualstudio.com/docs/copilot/customization/mcp-servers"
+format = "json"
+style = "vscode"
+root = "servers"
+bins = ["code"]
+project = ".vscode/mcp.json"
+mac = "~/Library/Application Support/Code/User/mcp.json"
+linux = "~/.config/Code/User/mcp.json"
+windows = "%APPDATA%/Code/User/mcp.json"
+
+[vscode-insiders]
+app = "Visual Studio Code - Insiders"
+name = "VS Code Insiders"
+transports = ["stdio", "http", "sse"]
+docs = "https://code.visualstudio.com/docs/copilot/customization/mcp-servers"
+style = "vscode"
+root = "servers"
+bins = ["code-insiders"]
+mac = "~/Library/Application Support/Code - Insiders/User/mcp.json"
+linux = "~/.config/Code - Insiders/User/mcp.json"
+windows = "%APPDATA%/Code - Insiders/User/mcp.json"
+
+[visual-studio]
+name = "Visual Studio"
+transports = ["stdio", "http", "sse"]
+docs = "https://learn.microsoft.com/en-us/visualstudio/ide/mcp-servers"
+format = "json"
+
+[lm-studio]
+app = "LM Studio"
+name = "LM Studio"
+transports = ["stdio", "http"]
+docs = "https://lmstudio.ai/docs/app/mcp"
+format = "json"
+style = "default"
+root = "mcpServers"
+
+[goose]
+name = "Goose"
+transports = ["stdio", "http"]
+docs = "https://goose-docs.ai/docs/getting-started/using-extensions/"
+
+[claude-code]
+name = "Claude Code"
+transports = ["stdio", "http", "sse"]
+docs = "https://docs.claude.com/en/docs/claude-code/mcp"
+bins = ["claude"]
+aliases = ["claude"]
+global = "~/.claude.json"
+project = ".mcp.json"
+
+[claude-desktop]
+app = "Claude"
+name = "Claude Desktop"
+transports = ["stdio", "http"]
+docs = "https://modelcontextprotocol.io/quickstart/user"
+format = "json"
+style = "default"
+root = "mcpServers"
+mac = "~/Library/Application Support/Claude/claude_desktop_config.json"
+windows = "%APPDATA%\\Claude\\claude_desktop_config.json"
+
+[claude-ai]
+name = "Claude (web & Teams)"
+transports = ["http", "sse"]
+docs = "https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp"
+
+[chatgpt]
+name = "ChatGPT"
+transports = ["http", "sse"]
+docs = "https://platform.openai.com/docs/mcp"
+
+[windsurf]
+app = "Windsurf"
+name = "Windsurf"
+transports = ["stdio", "http", "sse"]
+docs = "https://docs.windsurf.com/windsurf/cascade/mcp"
+format = "json"
+style = "default"
+root = "mcpServers"
+mac = "~/.codeium/windsurf/mcp_config.json"
+windows = "%USERPROFILE%\\.codeium\\windsurf\\mcp_config.json"
+linux = "~/.codeium/windsurf/mcp_config.json"
+bins = ["windsurf"]
+
+[zed]
+app = "Zed"
+name = "Zed"
+transports = ["stdio", "http"]
+docs = "https://zed.dev/docs/ai/mcp"
+format = "json"
+style = "zed"
+root = "context_servers"
+bins = ["zed"]
+mac = "~/.config/zed/settings.json"
+linux = "~/.config/zed/settings.json"
+project = ".zed/settings.json"
+
+[cline]
+name = "Cline"
+transports = ["stdio", "http", "sse"]
+docs = "https://docs.cline.bot/mcp/configuring-mcp-servers"
+format = "json"
+style = "default"
+root = "mcpServers"
+
+[roo-code]
+name = "Roo Code"
+transports = ["stdio", "http", "sse"]
+docs = "https://docs.roocode.com/features/mcp/using-mcp-in-roo"
+format = "json"
+style = "default"
+root = "mcpServers"
+project = ".roo/mcp.json"
+
+[continue]
+name = "Continue"
+transports = ["stdio", "http", "sse"]
+docs = "https://docs.continue.dev/customize/deep-dives/mcp"
+format = "yaml"
+style = "continue"
+
+[warp]
+app = "Warp"
+name = "Warp"
+transports = ["stdio", "http", "sse"]
+docs = "https://docs.warp.dev/knowledge-and-collaboration/mcp"
+format = "json"
+style = "default"
+root = "mcpServers"
+
+[gemini-cli]
+name = "Gemini CLI"
+transports = ["stdio", "http", "sse"]
+docs = "https://google-gemini.github.io/gemini-cli/docs/tools/mcp-server.html"
+bins = ["gemini"]
+aliases = ["gemini"]
+global = "~/.gemini/settings.json"
+project = ".gemini/settings.json"
+
+[codex-cli]
+name = "Codex CLI"
+transports = ["stdio", "http"]
+docs = "https://developers.openai.com/codex/mcp"
+format = "toml"
+style = "toml"
+root = "mcp_servers"
+mac = "~/.codex/config.toml"
+windows = "%USERPROFILE%\\.codex\\config.toml"
+linux = "~/.codex/config.toml"
+bins = ["codex"]
+aliases = ["codex"]
+project = ".codex/config.toml"
+
+[github-copilot-coding-agent]
+name = "GitHub Copilot coding agent"
+hosted = true
+transports = ["stdio", "http"]
+docs = "https://docs.github.com/en/copilot/customizing-copilot/extending-copilot-coding-agent-with-mcp"
+
+[kiro]
+app = "Kiro"
+name = "Kiro"
+transports = ["stdio", "http", "sse"]
+docs = "https://kiro.dev/docs/mcp/"
+format = "json"
+style = "default"
+root = "mcpServers"
+mac = "~/.kiro/settings/mcp.json"
+windows = "%USERPROFILE%\\.kiro\\settings\\mcp.json"
+linux = "~/.kiro/settings/mcp.json"
+bins = ["kiro"]
+project = ".kiro/settings/mcp.json"
+
+[amazon-q-developer]
+name = "Amazon Q Developer CLI"
+transports = ["stdio"]
+docs = "https://docs.aws.amazon.com/amazonq/latest/qdeveloper-ug/command-line-mcp.html"
+format = "json"
+style = "default"
+root = "mcpServers"
+# Current Amazon Q documentation describes agent-specific configuration.
+
+[jetbrains-ai]
+name = "JetBrains AI Assistant"
+transports = ["stdio", "http", "sse"]
+docs = "https://www.jetbrains.com/help/ai-assistant/mcp.html"
+format = "json"
+style = "default"
+root = "mcpServers"
+
+[raycast]
+app = "Raycast"
+name = "Raycast"
+transports = ["stdio", "http", "sse"]
+docs = "https://manual.raycast.com/ai/model-context-protocol"
+format = "json"
+style = "default"
+root = "mcpServers"
+
+[opencode]
+name = "opencode"
+transports = ["stdio", "http"]
+docs = "https://opencode.ai/docs/mcp-servers/"
+format = "json"
+style = "opencode"
+root = "mcp"
+bins = ["opencode"]
+global = "~/.config/opencode/opencode.json"
+project = "opencode.json"
+
+[perplexity-desktop]
+name = "Perplexity Desktop"
+transports = ["stdio"]
+docs = "https://docs.perplexity.ai/guides/mcp-server"
+
+[mcp-inspector]
+name = "MCP Inspector"
+transports = ["stdio", "http", "sse"]
+docs = "https://modelcontextprotocol.io/docs/tools/inspector"
+
+[grok]
+app = "Grok Build"
+format = "toml"
+name = "Grok CLI / Grok Build"
+transports = ["stdio", "http", "sse"]
+docs = "https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/07-mcp-servers.md"
+style = "toml"
+root = "mcp_servers"
+bins = ["grok", "grok-build"]
+aliases = ["grok-build"]
+global = "~/.grok/config.toml"
+project = ".grok/config.toml"
+
+[docker]
+name = "Docker MCP Toolkit"
+transports = ["stdio"]
+style = "profile"
+bins = ["docker"]
+aliases = ["docker-mcp"]
+location = "~/.docker/mcp/catalogs"

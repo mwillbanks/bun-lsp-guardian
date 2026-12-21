@@ -25,9 +25,25 @@ test("emit only validated, current, relevant receipts", () => {
       change.revision,
     ),
   ).toBeUndefined();
-  expect(delta(change, "reviewer", change.revision)?.text).toContain(
-    "workspace partial",
-  );
+  for (const invalid of [
+    { historical: true },
+    { expired: true },
+    { selected: 0 },
+    { generation: 2, verifiedGeneration: 1 },
+  ])
+    expect(
+      delta({ ...change, ...invalid }, "reviewer", change.revision),
+    ).toBeUndefined();
+  expect(
+    delta({ ...change, pending: 17 }, "reviewer", change.revision)?.text,
+  ).toContain("workspace partial; 17 pending");
+  expect(
+    delta(
+      { ...change, workspaceStatus: "FAIL", pending: 0 },
+      "reviewer",
+      change.revision,
+    )?.text,
+  ).toContain("workspace failed; 0 pending");
 });
 test("count text blocks after projection, never hidden metadata", () => {
   const item = toolBlock("x", {

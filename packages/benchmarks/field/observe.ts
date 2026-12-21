@@ -1,4 +1,4 @@
-import { snapshot as inventory } from "../../guardian/src/workspace/inventory";
+import { createEffectiveInventory } from "../../guardian/src/workspace/graph";
 import { join, delimiter } from "node:path";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Fixture } from "./contract";
@@ -71,6 +71,7 @@ type Finish = Pick<Execution, "end" | "endRevision" | "outcome">;
 export function setupObserver(fixture: Fixture, session: string) {
   const { root, cache } = fixture,
     bin = join(root, "node_modules/.bin");
+  const inventory = createEffectiveInventory(root);
   const log = join(cache, "events"),
     helper = join(cache, "meter.cjs");
   writeFileSync(log, "");
@@ -84,6 +85,8 @@ export function setupObserver(fixture: Fixture, session: string) {
     join(cache, "bun"),
     `#!${bun}
  const args=Bun.argv.slice(2);
+ if(args[0]==="lint"&&!args.some(x=>["--help","-h","--rules","--doctor","--version"].includes(x)))
+ require("./meter.cjs").begin("lint","workspace",args);
  if(args[0]==="test"){
  const meter=require("./meter.cjs");
  meter.begin("tests","workspace",args.filter((x,i)=>x.startsWith("-")||["-t","--test-name-pattern","--seed","--timeout","--rerun-each"].includes(args[i-1])));
@@ -93,24 +96,19 @@ export function setupObserver(fixture: Fixture, session: string) {
  `,
     { mode: 0o755 },
   );
-  for (const [name, provider] of [
-    ["tsc", "types"],
-    ["oxlint", "lint"],
-  ] as const) {
-    const path = join(bin, name);
-    renameSync(path, path + ".native");
-    writeFileSync(
-      path,
-      `#!${bun}
+  const path = join(bin, "tsc");
+  renameSync(path, path + ".native");
+  writeFileSync(
+    path,
+    `#!${bun}
 const args=Bun.argv.slice(2);
 if(!args.some(arg=>["--version","-v","--help","-h","--showConfig","--listFilesOnly"].includes(arg)))
- require("../../../cache/meter.cjs").begin("${provider}","workspace",args);
+ require("../../../cache/meter.cjs").begin("types","workspace",args);
 const child=Bun.spawn([__filename+".native",...args],{stdin:"inherit",stdout:"inherit",stderr:"inherit"});
 child.exited.then(code=>process.exit(code));
 `,
-      { mode: 0o755 },
-    );
-  }
+    { mode: 0o755 },
+  );
   const guardianLoads = new Map<string, Execution>();
   const extra: Execution[] = [],
     seen = new Set<string>();
@@ -167,7 +165,7 @@ child.exited.then(code=>process.exit(code));
       startRevision === endRevision &&
       !!startRevision &&
       (result.fingerprint === undefined || result.fingerprint === revision) &&
-      revision === inventory(root).fingerprint;
+      revision === inventory.scan().fingerprint;
     const tests =
       (
         result.providers as

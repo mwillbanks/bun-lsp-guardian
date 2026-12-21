@@ -1,10 +1,23 @@
 import { expect, test } from "bun:test";
 import {
+  replay,
   completeNativeCoverage,
   completeFixtureCoverage,
   verifiedCheckpoints,
 } from "../../packages/benchmarks/field/equal-work";
 import type { Execution } from "../../packages/benchmarks/field/ledger";
+import { planPairs } from "../../packages/benchmarks/field/schedule";
+
+test("native lint and test steps attribute waits and collect coverage only after tests", async () => {
+  const pair = planPairs("pilot", 42).find((p) => p.scenario === "coverage")!;
+  const result = await replay(pair, "cli", "");
+  expect(result.accepted).toBe(true);
+  expect(result.waits.map(({ tool }) => tool)).toEqual([
+    "node_modules/.bin/tsc",
+    "bun lint",
+    "bun test",
+  ]);
+});
 
 test("native coverage requires unique, measured, fully covered fixture sources", () => {
   const leaf = "SF:packages/p0/leaf0.ts\nDA:1,1\nend_of_record\n";

@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { Coordinator } from "../../packages/guardian/src/verification/coordinator";
 import type { RunResult } from "../../packages/guardian/src/test/results";
 
-function fixture(importsTest = false) {
+function fixture(importsTest = false, root = "/") {
   let revision = "v1";
   let files = new Map([
     ["a.ts", "a1"],
@@ -12,7 +13,7 @@ function fixture(importsTest = false) {
   ]);
   const calls: string[][] = [];
   const c = new Coordinator(
-    "/",
+    root,
     {
       scan: () => ({
         fingerprint: revision,
@@ -101,6 +102,36 @@ test("invalid affected scopes never expand into full test execution", async () =
       (await c.verify({ kind: "status", scope: "affected", files })).status,
     ).toBe("ERROR");
   expect(calls).toEqual([]);
+  await c.close();
+});
+
+test("existing docs skip selection without masking missing or outside paths", async () => {
+  const { c, calls } = fixture(false, resolve(import.meta.dir, "../.."));
+  const check = (...files: string[]) =>
+    c.verify({ kind: "status", scope: "affected", files });
+  const skippedTargets = [{ file: "README.md", reason: "non-input" }];
+  expect(await check("README.md")).toMatchObject({
+    status: "ERROR",
+    reason: "No applicable tests",
+    selected: 0,
+    pending: 2,
+    workspaceStatus: "UNVERIFIED",
+    verifiedGeneration: null,
+    skippedTargets,
+  });
+  for (const path of ["READMEE.md", "../escape.ts", "dist/missing.js"])
+    expect(await check("a.ts", path)).toMatchObject({
+      status: "ERROR",
+      selected: 0,
+      executed: 0,
+    });
+  expect(await check("README.md", "a.ts")).toMatchObject({
+    status: "PASS",
+    selected: 1,
+    pending: 1,
+    skippedTargets,
+  });
+  expect(calls).toEqual([["a.test.ts"]]);
   await c.close();
 });
 

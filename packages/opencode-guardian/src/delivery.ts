@@ -41,6 +41,11 @@ export function delta(
     typeof raw.id !== "string" ||
     !/^[a-f0-9]{16,64}$/.test(raw.id) ||
     raw.id === prior ||
+    raw.historical === true ||
+    raw.expired === true ||
+    (raw.status === "PASS" &&
+      raw.verifiedGeneration !== undefined &&
+      raw.verifiedGeneration !== raw.generation) ||
     raw.revision !== revision ||
     !revision ||
     !Array.isArray(raw.roles) ||
@@ -57,8 +62,23 @@ export function delta(
     selected < 0
   )
     return;
-  if (scope === "workspace" && status === "PASS" && workspaceStatus !== "PASS")
+  if (
+    status === "PASS" &&
+    (!selected || (scope === "workspace" && workspaceStatus !== "PASS"))
+  )
     return;
+  const pending =
+    typeof raw.pending === "number" &&
+    Number.isSafeInteger(raw.pending) &&
+    raw.pending >= 0
+      ? "; " + raw.pending + " pending"
+      : "";
+  const state =
+    workspaceStatus === "PASS"
+      ? "verified"
+      : workspaceStatus === "FAIL"
+        ? "failed"
+        : "partial";
   return {
     id: raw.id,
     text:
@@ -79,7 +99,8 @@ export function delta(
       " (" +
       selected +
       " suites); workspace " +
-      (workspaceStatus === "PASS" ? "verified" : "partial") +
+      state +
+      pending +
       ". " +
       (status === "PASS"
         ? "Current on this revision. Reuse for matching scope without another status call."

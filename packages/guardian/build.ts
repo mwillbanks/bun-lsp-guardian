@@ -1,41 +1,40 @@
 #!/usr/bin/env bun
-export {};
+import { compilation } from "./build-profile";
 
-const outDirIdx = process.argv.indexOf("--outdir");
-const OUT_DIR =
-  outDirIdx !== -1 && process.argv[outDirIdx + 1]
-    ? process.argv[outDirIdx + 1]
-    : "./bin";
-
-const targetIdx = process.argv.indexOf("--target");
-const TARGET =
-  targetIdx !== -1 && process.argv[targetIdx + 1]
-    ? process.argv[targetIdx + 1]
-    : undefined;
-
-const outfile = `${OUT_DIR}/mcp-lsp-bridge`;
-const t0 = Bun.nanoseconds();
-
-const result = await Bun.build({
-  entrypoints: [`${import.meta.dir}/mcp-lsp-bridge.ts`],
-  minify: true,
-  define: { GUARDIAN_COMPILED: "true" },
-  sourcemap: "inline",
-  compile: {
-    outfile,
-    ...(TARGET ? { target: TARGET as any } : {}),
-  },
-});
-
-if (!result.success) {
-  console.error(`Failed to compile Guardian:`);
-  for (const log of result.logs) console.error(log);
-  process.exit(1);
+export async function compilerArgs(plan: ReturnType<typeof compilation>) {
+  const args = [...plan.args];
+  if (plan.profile !== "bytecode") {
+    // Keep the trusted provider inside the executable, not in a writable sidecar.
+    const entry = import.meta.dir + "/provider-entry.ts";
+    const result = await Bun.build({
+      entrypoints: [entry],
+      files: {
+        [entry]:
+          'import { serveTypes } from "./src/lsp/providers"; await serveTypes();',
+      },
+      target: "bun",
+      minify: true,
+    });
+    if (!result.success || result.outputs.length !== 1)
+      throw new AggregateError(result.logs, "Type provider bundle failed");
+    args.splice(
+      -4,
+      0,
+      "--define",
+      "GUARDIAN_TYPE_PROVIDER=" +
+        JSON.stringify(await result.outputs[0].text()),
+    );
+  }
+  return args;
 }
 
-const stat = Bun.file(outfile);
-const sizeMb = (stat.size / (1024 * 1024)).toFixed(1);
-console.log(`Built ${outfile} (${sizeMb} MB)`);
-
-const elapsedMs = ((Bun.nanoseconds() - t0) / 1_000_000).toFixed(0);
-console.log(`Done in ${elapsedMs}ms.`);
+if (import.meta.main) {
+  const plan = compilation(process.argv.slice(2));
+  const child = Bun.spawn([process.execPath, ...(await compilerArgs(plan))], {
+    stdin: "ignore",
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  if (await child.exited) process.exit(1);
+  console.error("Built", plan.outfile, Bun.file(plan.outfile).size, "bytes");
+}

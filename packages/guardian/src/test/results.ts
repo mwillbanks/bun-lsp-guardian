@@ -1,6 +1,18 @@
 import { parseJUnit } from "./junit";
 
+export type Termination = "external" | "timeout" | "cancelled";
+export interface RunnerMetrics {
+  argvBytes: number;
+  peakRss: number;
+  spawnMs: number;
+  executionMs: number;
+  parseMs: number;
+  fileMs: Record<string, number>;
+  termination?: Termination;
+}
 export interface RunnerEvidence {
+  termination?: Termination;
+  metrics?: RunnerMetrics;
   selected: string[];
   exitCode: number | null;
   signal?: string | number | null;
@@ -21,6 +33,8 @@ export interface Identity {
   failed: boolean;
 }
 export interface RunResult {
+  runtimeChanged?: true;
+  metrics?: RunnerMetrics[];
   identities?: Identity[];
   status: "FAIL" | "ERROR" | "PASS";
   outcomes: Map<string, Outcome>;
@@ -33,6 +47,8 @@ export function classifyRun({
   selected,
   exitCode,
   signal,
+  termination,
+  metrics,
   xml,
   output,
   normalize = (path) => path,
@@ -42,20 +58,49 @@ export function classifyRun({
   const identities: Identity[] | undefined =
     process.env.GUARDIAN_EVIDENCE === "1" ? [] : undefined;
   const expected = new Set(selected);
+  const seen = new Set<string>();
+  function infrastructure(reason: string): RunResult {
+    return {
+      status: "ERROR",
+      reason: reason.slice(0, 8192),
+      outcomes: new Map(),
+      failures: [],
+    };
+  }
+  if (termination || signal || exitCode === null)
+    return infrastructure(
+      "Runner terminated: " +
+        (termination ?? "external") +
+        " " +
+        (signal || output || ""),
+    );
+  if (exitCode !== 0 && exitCode !== 1)
+    return infrastructure(
+      "Runner exit " + exitCode + ": " + (output?.slice(-4096) ?? ""),
+    );
+  if (expected.size !== selected.length)
+    return infrastructure("Duplicate test file");
   let reason: string | undefined;
   let declaredFailure = false;
   try {
     if (!xml) throw Error("Missing JUnit report");
     const { cases, declaredFailures, declaredTests } = parseJUnit(xml);
     declaredFailure = declaredFailures > 0;
-    if (declaredTests > cases.length) reason = "Incomplete JUnit report";
+    if (declaredTests > cases.length)
+      return infrastructure("Incomplete JUnit report");
     for (const item of cases) {
       const file = normalize(item.file);
+      const identity = JSON.stringify([file, item.suite, item.test, item.line]);
+      if (seen.has(identity))
+        return infrastructure("Duplicate JUnit testcase: " + item.test);
+      seen.add(identity);
+      if (metrics)
+        metrics.fileMs[file] = (metrics.fileMs[file] ?? 0) + item.durationMs;
       if (item.message)
         failures.push({
           file: expected.has(file) ? file : "",
           line: item.line,
-          test: item.test,
+          test: item.test.slice(0, 1024),
           message: item.message.slice(0, 8192),
         });
       if (!expected.has(file)) {
@@ -69,31 +114,33 @@ export function classifyRun({
       else if (!outcomes.has(file)) outcomes.set(file, "skipped");
     }
   } catch (error) {
-    reason = String(error);
+    return infrastructure(String(error) + ": " + (output?.slice(-4096) ?? ""));
   }
-  if (signal || exitCode === null)
-    return {
-      status: "ERROR",
-      reason: "Runner terminated: " + (signal || output),
-      outcomes,
-      failures,
-    };
+  if (reason) return infrastructure(reason);
+  const missing = !expected.size || outcomes.size !== expected.size;
+  const skipped = [...outcomes.values()].includes("skipped");
+  if ((missing || skipped) && failures.length)
+    return infrastructure(
+      "Incomplete JUnit report: missing or skipped selected file; " +
+        failures[0].message,
+    );
   if (exitCode || failures.length || declaredFailure) {
-    if (!failures.length)
+    // Import and hook failures may produce no attributable testcase.
+    // Keep their diagnostic, but certify none of the sibling outcomes.
+    if (!failures.length) {
+      outcomes.clear();
       failures.push({
         file: "",
         line: 0,
         test: "bun test",
-        message: output?.slice(-8192) || reason || "Runner failure",
+        message: output?.slice(-8192) || "Runner failure",
       });
+    }
     return { status: "FAIL", outcomes, failures, reason, identities };
   }
-  if (
-    !expected.size ||
-    outcomes.size !== expected.size ||
-    [...outcomes.values()].includes("skipped")
-  )
-    reason ??= "No executed tests for one or more selected files";
+  if (missing)
+    return infrastructure("Incomplete JUnit report: missing selected file");
+  if (skipped) reason = "No executed tests for one or more selected files";
   return {
     status: reason ? "ERROR" : "PASS",
     outcomes,

@@ -4,6 +4,22 @@ import {
   resolveEvidence,
 } from "../../packages/guardian/src/mcp/resources";
 
+import { skillRequest } from "../../packages/guardian/src/mcp/skills";
+
+test("concrete resources do not imply resource templates", () => {
+  const page = skillRequest("resources/list", {})!;
+  expect(page.resources).not.toEqual([]);
+  expect(skillRequest("resources/templates/list", {})).toEqual({
+    resultType: "complete",
+    ttlMs: page.ttlMs,
+    cacheScope: page.cacheScope,
+    resourceTemplates: [],
+  });
+  expect(() =>
+    skillRequest("resources/templates/list", { cursor: page.nextCursor }),
+  ).toThrow("Invalid Guardian cursor");
+});
+
 const provider = { required: true, state: "PASS", generation: 1 };
 const result = {
   ownerId: "owner",

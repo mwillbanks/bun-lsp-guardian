@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { strict as assert } from "node:assert";
+import { benchLintArgs } from "../../packages/benchmarks/generate";
 import { createConsumer } from "../e2e/consumer";
 import { scenarios, type Scenario } from "../e2e/scenarios";
 
@@ -31,10 +32,60 @@ function native(root: string, command: string[], accepted = [0, 1]) {
   const stderr = result.stderr.toString();
   const stdout = result.stdout.toString();
   assert.ok(
-    !result.signalCode && accepted.includes(result.exitCode),
+    !result.signalCode &&
+      result.exitCode !== null &&
+      accepted.includes(result.exitCode),
     JSON.stringify({ command, stderr, stdout }),
   );
   return { exit: result.exitCode, stderr, stdout };
+}
+
+export function referenceTests(
+  root: string,
+  dir: string,
+  selection: string[],
+  withCoverage: boolean,
+) {
+  const report = join(dir, "report.xml");
+  const run = native(root, [
+    process.execPath,
+    "test",
+    "--reporter=junit",
+    "--reporter-outfile=" + report,
+    ...(withCoverage
+      ? ["--coverage", "--coverage-reporter=lcov", "--coverage-dir=" + dir]
+      : []),
+    ...selection.map((file) => "./" + file),
+  ]);
+  const junit = existsSync(report) ? readFileSync(report, "utf8") : "";
+  assert.match(junit, /<testcase\b/);
+  // The controlled fixture has flat suites and simple ASCII test names.
+  const identities = Array.from(
+    junit.matchAll(/<testsuite\b([^>]*)>([\s\S]*?)<\/testsuite>/g),
+  ).flatMap((suite) => {
+    const path =
+      /\bfile="([^"]+)"/.exec(suite[1])?.[1] ??
+      /\bname="([^"]+)"/.exec(suite[1])?.[1];
+    assert.ok(path, suite[1]);
+    const file = path.startsWith("/")
+      ? relative(root, path)
+      : path.replace(/^\.\//, "");
+    return Array.from(
+      suite[2].matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g),
+      (item) => {
+        const test = /\bname="([^"]+)"/.exec(item[1])?.[1];
+        assert.ok(test, item[1]);
+        return {
+          file,
+          test,
+          failed: /<(?:failure|error)\b/.test(item[2] ?? ""),
+        };
+      },
+    );
+  });
+  assert.ok(identities.length, junit);
+
+  return { run, junit, identities };
 }
 
 function check(root: string, scenario: Scenario) {
@@ -43,63 +94,28 @@ function check(root: string, scenario: Scenario) {
     const files = [...new Bun.Glob("**/*.test.ts").scanSync({ cwd: root })]
       .filter((f) => !f.includes("node_modules/"))
       .sort();
-    const report = join(dir, "report.xml");
     const selection = scenario.coverage
       ? ["packages/core/index.test.ts"]
       : files;
-    const run = native(root, [
-      process.execPath,
-      "test",
-      "--reporter=junit",
-      "--reporter-outfile=" + report,
-      ...(scenario.coverage
-        ? ["--coverage", "--coverage-reporter=lcov", "--coverage-dir=" + dir]
-        : []),
-      ...selection.map((file) => "./" + file),
-    ]);
+    const { run, junit, identities } = referenceTests(
+      root,
+      dir,
+      selection,
+      !!scenario.coverage,
+    );
     assert.equal(
       run.exit,
       scenario.failed ? 1 : 0,
       JSON.stringify({ scenario, run }),
     );
-    const junit = existsSync(report) ? readFileSync(report, "utf8") : "";
-    assert.match(junit, /<testcase\b/);
-    // The controlled fixture has flat suites and simple ASCII test names.
-    const identities = Array.from(
-      junit.matchAll(/<testsuite\b([^>]*)>([\s\S]*?)<\/testsuite>/g),
-    ).flatMap((suite) => {
-      const path =
-        /\bfile="([^"]+)"/.exec(suite[1])?.[1] ??
-        /\bname="([^"]+)"/.exec(suite[1])?.[1];
-      assert.ok(path, suite[1]);
-      const file = path.startsWith("/")
-        ? relative(root, path)
-        : path.replace(/^\.\//, "");
-      return Array.from(
-        suite[2].matchAll(
-          /<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g,
-        ),
-        (item) => ({
-          file,
-          test: /\bname="([^"]+)"/.exec(item[1])?.[1],
-          failed: /<(?:failure|error)\b/.test(item[2] ?? ""),
-        }),
-      );
-    });
-    assert.ok(identities.length, junit);
+
     if (!scenario.failed)
       assert.deepEqual(
         [...new Set(identities.map((test) => test.file))].sort(),
         selection,
         junit,
       );
-    const lint = native(root, [
-      join(root, "node_modules/.bin/oxlint"),
-      "--format=json",
-      "--ignore-pattern",
-      "**/node_modules/**",
-      ".",
-    ]);
+    const lint = native(root, [process.execPath, ...benchLintArgs]);
     const types = native(
       root,
       [
@@ -120,7 +136,9 @@ function check(root: string, scenario: Scenario) {
       message: string;
       severity: string;
     }[] = [];
-    for (const diagnostic of JSON.parse(lint.stdout).diagnostics) {
+    const report = JSON.parse(lint.stdout);
+    assert.ok(report.number_of_files > 0 && report.number_of_rules > 0);
+    for (const diagnostic of report.diagnostics) {
       diagnostics.push({
         server: "lint",
         file: diagnostic.filename.replace(/^\.\//, ""),

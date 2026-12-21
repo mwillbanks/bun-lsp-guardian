@@ -1,3 +1,4 @@
+import { benchLintArgs } from "../generate";
 import { connect } from "../../../tests/integration/mcp-client";
 import { isAbsolute } from "node:path";
 import { dirname, join } from "node:path";
@@ -272,7 +273,9 @@ export function createCodexDriver({
           if (item.type === "mcp_tool_call") return "verification";
           const cmd = String(item.command);
           if (/guardian skills/.test(cmd)) return "skill";
-          if (/\b(?:bun test|tsc|oxlint|typecheck|lint|test:)/.test(cmd))
+          if (
+            /\b(?:bun (?:test|lint)|tsc|oxlint|typecheck|lint|test:)/.test(cmd)
+          )
             return "verification";
           return "mixed";
         },
@@ -345,7 +348,7 @@ export async function scriptedTurn(
       for (const args of [
         ["bun", "test"],
         ["node_modules/.bin/tsc", "--noEmit"],
-        ["node_modules/.bin/oxlint", "."],
+        ["bun", ...benchLintArgs],
       ])
         if ((await run(...args)).code !== 0)
           throw Error("Scripted verification failed");

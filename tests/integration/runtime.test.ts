@@ -1,9 +1,18 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  realpathSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import type { Socket } from "node:net";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runTests } from "../../packages/guardian/src/test/runner";
+import { referenceTests } from "./reference";
 import { coverage } from "../../packages/guardian/src/test/coverage";
 import { parseJUnit } from "../../packages/guardian/src/test/junit";
 import { snapshot } from "../../packages/guardian/src/workspace/inventory";
@@ -147,6 +156,14 @@ test("runtime servers verify a disposable consumer and recover after edits", asy
       ).toBe(-32602);
       const failed = (yield* request("bunTest/run")).result;
       expect(failed.status).toBe("FAIL");
+      expect(failed.runnerMetrics[0]).toMatchObject({
+        argvBytes: expect.any(Number),
+        peakRss: expect.any(Number),
+        spawnMs: expect.any(Number),
+        executionMs: expect.any(Number),
+        parseMs: expect.any(Number),
+        fileMs: { "subject.test.ts": expect.any(Number) },
+      });
       expect(failed.identities).toContainEqual({
         file: "subject.test.ts",
         test: "value",
@@ -249,8 +266,12 @@ test("runtime servers verify a disposable consumer and recover after edits", asy
       return 0;
     });
     rmSync("broken.ts");
-    const writes = spyOn(Bun, "write").mockResolvedValue(1);
-    const stdout = spyOn(process.stdout, "write").mockReturnValue(true);
+    const stdout = spyOn(process.stdout, "write").mockImplementation(
+      (_chunk, callback) => {
+        if (typeof callback === "function") callback();
+        return true;
+      },
+    );
     try {
       async function* initialize() {
         yield frame({ jsonrpc: "2.0", method: "initialize", id: 1 });
@@ -261,11 +282,9 @@ test("runtime servers verify a disposable consumer and recover after edits", asy
         yield Buffer.from('{"jsonrpc":"2.0","method":"ping","id":1}\n');
       }
       await serveMcp(ping());
-      expect(stdout).toHaveBeenCalledTimes(1);
-      expect(writes).toHaveBeenCalledTimes(2);
+      expect(stdout).toHaveBeenCalledTimes(3);
     } finally {
       stdout.mockRestore();
-      writes.mockRestore();
     }
     for (const serve of [serveLsp, serveMcp, serveTypes]) {
       const exited = Promise.withResolvers<number>();
@@ -335,7 +354,7 @@ test("transport routes concurrent replies and rejects pending requests on exit",
   controller.abort();
   await expect(pending).rejects.toThrow("cancelled");
   const provider = new Provider([Bun.which("bun")!, "-e", "process.exit(2)"]);
-  await expect(provider.request("echo")).rejects.toThrow();
+  await expect(provider.request("echo")).rejects.toThrow("provider exited");
 });
 
 test("missing owner launch rejects mismatched handshakes without replaying", async () => {
@@ -349,6 +368,72 @@ test("missing owner launch rejects mismatched handshakes without replaying", asy
     await expect(client.initialize()).rejects.toThrow("identity changed");
   } finally {
     client.close();
+  }
+});
+
+test("serial batches preserve native identities, preload and coverage", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "guardian-capacity-")));
+  const evidence = process.env.GUARDIAN_EVIDENCE;
+  const batches = process.env.GUARDIAN_TEST_BATCHES;
+  try {
+    process.env.GUARDIAN_EVIDENCE = "1";
+    const files = ["a.test.ts", "b.test.ts"];
+    writeFileSync(
+      join(root, "bunfig.toml"),
+      '[test]\npreload=["./setup.ts"]\n',
+    );
+    writeFileSync(join(root, "setup.ts"), 'process.env.READY="yes";');
+    writeFileSync(
+      join(root, "subject.ts"),
+      "export function value(side:boolean) {\n if(side) {\n  return 1;\n }\n return 2;\n}\n",
+    );
+    for (const [i, file] of files.entries())
+      writeFileSync(
+        join(root, file),
+        'import {test,expect} from "bun:test";import {value} from "./subject";test("same",()=>{ expect(process.env.READY).toBe("yes"); expect(value(' +
+          (i === 0) +
+          ")).toBe(" +
+          (i + 1) +
+          "); });",
+      );
+    const expected = referenceTests(root, root, files, true);
+    const signal = new AbortController().signal;
+    const costs = new Map(files.map((file) => [file, 15000]));
+    delete process.env.GUARDIAN_TEST_BATCHES;
+    const single = await runTests(root, files, true, signal, { costs });
+    const nativeCoverage = readFileSync(join(root, "lcov.info"), "utf8");
+    expect(coverage({ report: nativeCoverage }).complete, nativeCoverage).toBe(
+      true,
+    );
+    expect(single.reason).toBeUndefined();
+    expect(single.metrics).toHaveLength(1);
+    process.env.GUARDIAN_TEST_BATCHES = "serial";
+    const result = await runTests(root, files, true, signal, { costs });
+    expect(result.reason).toBeUndefined();
+    expect(result.status).toBe("PASS");
+    expect(result.metrics).toHaveLength(2);
+    expect(result.identities).toEqual(expected.identities);
+    expect([...result.outcomes.keys()]).toEqual(files);
+    expect(coverage({ report: result.report })).toEqual(
+      coverage({ report: nativeCoverage }),
+    );
+    expect(coverage({ report: result.report }).complete).toBe(true);
+    const expired = await runTests(root, files, false, signal, { deadline: 0 });
+    expect(expired.reason).toContain("deadline");
+    expect(expired.outcomes.size).toBe(0);
+    writeFileSync(join(root, files[1]), 'process.kill(process.pid,"SIGKILL");');
+    const killed = await runTests(root, files, false, signal, { costs });
+    expect(killed.status).toBe("ERROR");
+    expect(killed.reason).toContain("external");
+    expect(killed.metrics?.[1].termination).toBe("external");
+    expect(killed.outcomes.size).toBe(0);
+    expect(killed.identities).toBeUndefined();
+  } finally {
+    if (evidence === undefined) delete process.env.GUARDIAN_EVIDENCE;
+    else process.env.GUARDIAN_EVIDENCE = evidence;
+    if (batches === undefined) delete process.env.GUARDIAN_TEST_BATCHES;
+    else process.env.GUARDIAN_TEST_BATCHES = batches;
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -400,7 +485,12 @@ test("local owner handles cancellation and disconnects on rejected work", async 
     const channel = await client.initialize();
     expect(
       await client.request("bunTest/status", {}, controller.signal),
-    ).toEqual({ status: "PASS" });
+    ).toEqual({
+      status: "PASS",
+      ...(process.env.GUARDIAN_PROFILE === "1"
+        ? { queueMs: expect.any(Number) }
+        : {}),
+    });
     const work = client.request(
       "bunTest/run",
       { hold: true },

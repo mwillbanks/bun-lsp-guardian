@@ -1,6 +1,13 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { canonical, type Snapshot } from "./inventory";
+import {
+  canonical,
+  ignored,
+  isInput,
+  outside,
+  skippedTarget,
+  type Snapshot,
+} from "./inventory";
 
 type Paths = Record<string, string[]>;
 
@@ -77,11 +84,38 @@ export function resolver(root: string, snapshot: Snapshot) {
         }
       if (snapshot.files.has(target)) return target;
     }
+    // Directly imported assets may be outside the initial inventory. Resolve
+    // explicit aliases here instead of relying on Bun's cached tsconfig.
+    if (skippedTarget(root, id)) return id;
   }
-  function lookup(path: string, spec: string) {
+  function missingAsset(base: string, spec: string) {
+    const path = resolve(base, spec);
+    const file = canonical(root, path);
+    if (
+      !outside(file) &&
+      (ignored(file) || !isInput(file)) &&
+      !file
+        .split("/")
+        .some((part) => part === "node_modules" || part === ".git") &&
+      !existsSync(path)
+    )
+      return file;
+  }
+  function lookup(path: string, spec: string, probes?: Set<string>) {
     const dir = dirname(path);
-    if (spec.startsWith("."))
-      return local(dir, spec) ?? canonical(root, Bun.resolveSync(spec, dir));
+    if (spec.startsWith(".")) {
+      const target = local(dir, spec);
+      if (target) return target;
+      try {
+        return canonical(root, Bun.resolveSync(spec, dir));
+      } catch (error) {
+        // An optional relative import can succeed after an asset is created.
+        // Keep its absent edge as an uncertain dependency until then.
+        const file = missingAsset(dir, spec);
+        if (file) return file;
+        throw error;
+      }
+    }
     for (let parent = dir; ; parent = dirname(parent)) {
       const alias = aliases.get(parent);
       if (alias) {
@@ -98,11 +132,13 @@ export function resolver(root: string, snapshot: Snapshot) {
               ? ""
               : spec.slice(prefix.length, spec.length - suffix.length);
           for (const target of targets) {
-            const id = local(
-              alias.base,
-              target.replaceAll("*", () => value),
-            );
+            const candidate = target.replaceAll("*", () => value);
+            const id = local(alias.base, candidate);
             if (id) return id;
+            // Keep every missing candidate, even when a lower-priority
+            // alias or package currently satisfies this import.
+            const missing = missingAsset(alias.base, candidate);
+            if (missing) probes?.add(missing);
           }
         }
         break;

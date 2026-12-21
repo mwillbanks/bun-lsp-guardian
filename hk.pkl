@@ -33,6 +33,7 @@ hooks {
   ["check"] {
     steps {
       ["bun-fmt"] { check = "bun run format:check" }
+      ["bun-lint"] { check = "bun run lint" }
       ["bun-check"] { check = "bun check --no-script -p . && bun check --no-script -p apps/docs" }
       ["vale"] {
         glob = List("*.md", "*.mdx")

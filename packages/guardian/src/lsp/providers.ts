@@ -1,8 +1,18 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { lintArgs, parseLint } from "./lint";
+import { type bunRuntime, childEnvironment } from "../runtime";
+import { guardProcess, remaining } from "../deadline";
 import { isConfig, snapshot } from "../workspace/inventory";
 import { dirname, join, relative, resolve } from "node:path";
-import { API } from "typescript/unstable/async";
+import { openCompiler } from "./compiler";
 import { frame, Frames } from "./client";
+import {
+  orderedWriter,
+  readInput,
+  reportTransportError,
+  watchOutput,
+  writeChunk,
+} from "../transport";
 
 export interface Diagnostic {
   server: string;
@@ -30,7 +40,7 @@ function projectConfigs(root: string) {
   }
   return [...files];
 }
-let compiler: API | undefined;
+let compiler: Awaited<ReturnType<typeof openCompiler>> | undefined;
 let previous = new Map<string, string>();
 export interface Revision {
   generation: number;
@@ -42,7 +52,10 @@ export interface Revision {
 }
 let applied: string | undefined;
 let previousLinks: string | undefined;
-async function typeDiagnostics(plan?: Revision) {
+async function typeDiagnostics(
+  plan: Revision | undefined,
+  signal: AbortSignal,
+) {
   const start = performance.now();
   const root = process.cwd();
   const workspace = plan ? undefined : snapshot(root);
@@ -65,24 +78,18 @@ async function typeDiagnostics(plan?: Revision) {
   const inventory = performance.now();
   // invalidateAll alone retains deleted root files in TS 7.0.2.
   if (reset && compiler) {
-    await compiler.close();
+    const current = compiler;
     compiler = undefined;
+    await current.close();
+    signal.throwIfAborted();
   }
-  if (!compiler) {
-    // Bundle the API client, but resolve the native compiler from the consumer.
-    const { default: getExePath } = await import(
-      join(root, "node_modules/typescript/lib/getExePath.js")
-    );
-    compiler = new API({ cwd: root, tsserverPath: getExePath() });
-  }
+  compiler ??= await openCompiler(root, signal);
   const openProjects = projectConfigs(root);
   const configured = performance.now();
-  const current = await compiler.updateSnapshot({
+  const { current, retained } = await compiler.update(
     openProjects,
-    fileChanges: reset
-      ? undefined
-      : { changed: changed.map((p) => join(root, p)) },
-  });
+    reset ? undefined : changed.map((p) => join(root, p)),
+  );
   try {
     const updated = performance.now();
     let reads = 0;
@@ -141,108 +148,132 @@ async function typeDiagnostics(plan?: Revision) {
       },
     };
   } finally {
-    await current.dispose();
+    if (!retained) await current.dispose();
   }
 }
 
 export async function serveTypes(
   input?: AsyncIterable<Uint8Array>,
-  write = (value: Uint8Array) => Bun.write(Bun.stdout, value),
+  write?: (value: Uint8Array) => Promise<number>,
   lifecycle: Pick<NodeJS.Process, "once" | "exit"> | undefined = input
     ? undefined
     : process,
 ) {
-  // A busy worker cannot read cancellation frames until the compiler responds.
-  lifecycle?.once("SIGTERM", () => {
-    const deadline = setTimeout(() => lifecycle.exit(1), 2000);
-    void Promise.resolve(compiler?.close()).finally(() => {
+  // Keep reading EOF while serializing access to the native compiler.
+  let tail = Promise.resolve();
+  const lifetime = new AbortController();
+  const output = orderedWriter<Uint8Array>(
+    write ?? ((value) => writeChunk(process.stdout, value)),
+    fail,
+  );
+  function stop() {
+    output.close();
+    lifetime.abort();
+  }
+  function fail(error: unknown) {
+    reportTransportError(error);
+    stop();
+  }
+  const unwatch = write ? undefined : watchOutput(stop, fail);
+  async function reset() {
+    const current = compiler;
+    compiler = undefined;
+    previous.clear();
+    await current?.close().catch(reportTransportError);
+  }
+  const terminate = () => {
+    stop();
+    const deadline = setTimeout(() => lifecycle?.exit(1), 2000);
+    void reset().then(() => {
       clearTimeout(deadline);
-      lifecycle.exit(0);
+      lifecycle?.exit(0);
     });
-  });
+  };
+  lifecycle?.once("SIGTERM", terminate);
   const frames = new Frames();
-  for await (const chunk of input ?? Bun.stdin.stream()) {
-    for (const { id, method, params } of frames.push(chunk)) {
-      if (id === undefined) continue;
-      try {
-        const result =
-          method === "initialize"
-            ? { capabilities: {} }
-            : await typeDiagnostics(params?.plan);
-        await write(frame({ jsonrpc: "2.0", id, result }));
-      } catch (error) {
-        await compiler?.close().catch(() => {});
-        compiler = undefined;
-        previous.clear();
-        await write(
-          frame({
-            jsonrpc: "2.0",
-            id,
-            error: { code: -32603, message: String(error) },
-          }),
-        );
+  try {
+    for await (const chunk of readInput(
+      input ?? Bun.stdin.stream(),
+      lifetime.signal,
+    )) {
+      for (const { id, method, params } of frames.push(chunk)) {
+        if (lifetime.signal.aborted) break;
+        if (id === undefined) continue;
+        tail = tail
+          .then(async () => {
+            if (lifetime.signal.aborted) return;
+            let reply;
+            try {
+              const result =
+                method === "initialize"
+                  ? { capabilities: {} }
+                  : await typeDiagnostics(params?.plan, lifetime.signal);
+              reply = { result };
+            } catch (error) {
+              if (lifetime.signal.aborted) return;
+              await reset();
+              reply = { error: { code: -32603, message: String(error) } };
+            }
+            if (!lifetime.signal.aborted)
+              await output.send(frame({ jsonrpc: "2.0", id, ...reply }));
+          })
+          .catch(fail);
       }
     }
+  } finally {
+    stop();
+    unwatch?.();
+    if (lifecycle === process) process.off("SIGTERM", terminate);
+    await reset();
+    await tail;
   }
-  await compiler?.close();
-  compiler = undefined;
 }
 
-interface LintMessage {
-  filename: string;
-  labels?: { span?: { line?: number; column?: number } }[];
-  code?: string;
-  severity: string;
-  message: string;
-}
-
-export const lintBinary = join(
-  process.cwd(),
-  "node_modules/.bin/oxlint" + (process.platform === "win32" ? ".cmd" : ""),
-);
 export async function lintDiagnostics(
+  runtime: Awaited<ReturnType<typeof bunRuntime>>,
   metrics?: Record<string, unknown>,
   signal?: AbortSignal,
+  deadline = Infinity,
 ): Promise<Diagnostic[]> {
-  const binary = lintBinary;
-  if (!existsSync(binary)) throw Error("Missing " + binary);
+  signal?.throwIfAborted();
+  if (!runtime) throw Error("Bun lint requires Bun 1.5.0 or later on PATH");
+  const options = {
+    env: childEnvironment(),
+    cwd: process.cwd(),
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  } as const;
+  const timeout = remaining(deadline, 60000);
   const start = performance.now();
-  const child = Bun.spawn(
-    [binary, "--format=json", "--ignore-pattern", "**/node_modules/**", "."],
-    {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      signal,
-      killSignal: "SIGKILL",
-      timeout: 60_000,
-    },
+  const child = Bun.spawn([runtime.binary, ...lintArgs], options);
+  const spawned = performance.now();
+  const limit = 16 * 1024 * 1024;
+  const { stdout, stderr, exitCode, termination } = await guardProcess(
+    child,
+    timeout,
+    signal,
+    { stdoutLimit: limit + 1 },
   );
-  if (metrics) metrics.spawnMs = performance.now() - start;
-  const [stdout, stderr, exit] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (!stdout.trim())
-    throw Error("Oxlint exit " + exit + ": " + stderr.slice(-2048));
-  const report = JSON.parse(stdout);
-  if (!Array.isArray(report.diagnostics) || !report.number_of_files)
-    throw Error("No complete Oxlint report: " + stderr.slice(-2048));
-  if (metrics) metrics.files = report.number_of_files;
-  const diagnostics: Diagnostic[] = report.diagnostics.map(
-    (d: LintMessage) => ({
-      server: "oxlint",
-      file: relative(process.cwd(), d.filename),
-      line: d.labels?.[0]?.span?.line ?? 1,
-      column: d.labels?.[0]?.span?.column ?? 1,
-      severity: d.severity === "warning" ? "warning" : "error",
-      code: d.code,
-      message: d.message,
-    }),
-  );
-  if (exit && !diagnostics.some((d) => d.severity === "error"))
-    throw Error("Oxlint exit " + exit + ": " + stderr.slice(-2048));
+  if (metrics) {
+    metrics.version = runtime.version;
+    metrics.spawnMs = spawned - start;
+    metrics.executionMs = performance.now() - spawned;
+    metrics.peakRss = child.resourceUsage()?.maxRSS;
+    metrics.termination = termination;
+  }
+  signal?.throwIfAborted();
+  if (termination) throw Error("Bun lint terminated: " + termination);
+  if (stdout.length > limit)
+    throw Error("Bun lint report exceeds output limit");
+  if (!stdout.trim() || exitCode > 1)
+    throw Error("Bun lint exit " + exitCode + ": " + stderr.slice(-2048));
+  const parsing = performance.now();
+  const { diagnostics, files } = parseLint(stdout, exitCode);
+  if (metrics) {
+    metrics.files = files;
+    metrics.parseMs = performance.now() - parsing;
+  }
   return diagnostics;
 }
 
@@ -289,7 +320,7 @@ export async function check(
       generation,
       durationMs: performance.now() - start,
       diagnostics: [],
-      reason: String(error),
+      reason: String(error).slice(0, 4096),
     };
   }
 }

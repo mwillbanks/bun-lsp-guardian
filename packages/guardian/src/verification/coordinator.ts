@@ -1,14 +1,19 @@
 import {
   canonical,
   snapshot,
-  createInventory,
-  ignored,
-  includeGenerated,
+  outside,
+  skippedTarget,
   type Snapshot,
 } from "../workspace/inventory";
-import { affected, index, createIndex, type Graph } from "../workspace/graph";
+import {
+  affected,
+  index,
+  createEffectiveInventory,
+  type Graph,
+} from "../workspace/graph";
 import { Evidence, evidenceKey } from "./evidence";
 import { runTests } from "../test/runner";
+import { missingRuntime } from "../runtime";
 import { coverage } from "../test/coverage";
 import type { Failure, Identity, Outcome, RunResult } from "../test/results";
 
@@ -22,8 +27,14 @@ export interface VerificationRequest {
   kind: "status" | "run" | "coverage";
   files?: string[];
   scope?: "affected";
+  deadline?: number;
   preparedGeneration?: number;
   isCurrent?: () => boolean;
+  admittedRuntime?: string;
+  probeRuntime?: (
+    signal: AbortSignal,
+    deadline: number,
+  ) => Promise<string | undefined>;
   signal?: AbortSignal;
 }
 export interface CoordinatorOptions {
@@ -36,11 +47,11 @@ export class Coordinator {
   private disk?: Snapshot;
   private graph?: Graph;
   private volatileTests: string[] = [];
-  private generated = new Set<string>();
   private generation = 0;
   private epoch = 0;
   private runId = 0;
   private lastRunMs = 0;
+  private costs = new Map<string, number>();
   private identities = new Map<string, Identity[]>();
   private outcomes = new Map<string, Outcome>();
   private failures = new Map<string, Failure[]>();
@@ -49,22 +60,14 @@ export class Coordinator {
   private evidence = new Evidence();
   private environmentFingerprint?: string;
   private io: typeof runtime;
-  private inventory?: ReturnType<typeof createInventory>;
+  private inventory?: ReturnType<typeof createEffectiveInventory>;
   constructor(
     private root: string,
     io?: typeof runtime,
     private options: CoordinatorOptions = {},
   ) {
-    if (io) this.io = io;
-    else {
-      const inventory = (this.inventory = createInventory(root));
-      const graph = createIndex(root);
-      this.io = {
-        ...runtime,
-        scan: () => inventory.scan(),
-        graph: (_root, disk) => graph(disk),
-      };
-    }
+    this.io = io ?? runtime;
+    if (!io) this.inventory = createEffectiveInventory(root);
   }
   close() {
     this.shutdown.abort();
@@ -78,8 +81,16 @@ export class Coordinator {
       tests: [...this.disk.files.keys()],
     }).ids;
   }
+  tracksDependency(path: string) {
+    const id = path.replaceAll("\\", "/");
+    return !!this.inventory?.tracks(id) || !!this.disk?.links?.has(id);
+  }
   invalidate(path?: string) {
-    if (this.inventory && !this.inventory.changedSinceScan(path)) return false;
+    if (
+      this.inventory &&
+      !this.inventory.changedSinceScan(path, this.disk?.probes)
+    )
+      return false;
     this.epoch++;
     this.inventory?.invalidate(path);
     return true;
@@ -125,37 +136,15 @@ export class Coordinator {
       this.generation++;
     }
     this.environmentFingerprint = environmentFingerprint;
-    const base = this.io.scan(this.root);
-    let next = includeGenerated(this.root, base, this.generated);
-    if (this.disk && next.fingerprint === this.disk.fingerprint)
-      return this.disk;
-    // Rediscover from inventory roots after an edit. Detached subgraphs (including
-    // cycles) must not affect revision identity. Missing probes remain until they
-    // reappear, but contribute no bytes or graph roots of their own.
-    const missingGenerated = [...this.generated].filter(
-      (file) => !next.files.has(file),
-    );
-    const generated = new Set<string>();
-    next = base;
-    let graph = this.io.graph(this.root, next);
-    // Each newly resolved module may itself import another excluded module.
-    while (this.inventory) {
-      const before = generated.size;
-      for (const file of graph.edges.keys()) {
-        if (
-          ignored(file) &&
-          !file.startsWith("../") &&
-          !file.split("/").includes("node_modules")
-        )
-          generated.add(file);
-      }
-      if (generated.size === before) break;
-      next = includeGenerated(this.root, base, generated);
-      graph = this.io.graph(this.root, next);
+    const resolved = this.inventory?.reconcile();
+    const next = resolved?.disk ?? this.io.scan(this.root);
+    if (this.disk && next.fingerprint === this.disk.fingerprint) {
+      // Refresh metadata for delayed watcher events even on identical bytes.
+      this.disk = next;
+      return next;
     }
-    this.generated = new Set([...generated, ...missingGenerated]);
-    if (this.disk && next.fingerprint === this.disk.fingerprint)
-      return this.disk;
+    const presentProbes = resolved?.presentProbes;
+    const graph = resolved?.graph ?? this.io.graph(this.root, next);
     const old = this.disk?.files ?? new Map<string, string>();
     const changes = [...new Set([...old.keys(), ...next.files.keys()])].filter(
       (id) => old.get(id) !== next.files.get(id),
@@ -174,7 +163,9 @@ export class Coordinator {
           }).ids,
     );
     for (const path of changes) {
-      if (!next.files.has(path))
+      // A still-present asset can leave the graph when its last import is
+      // removed. Only actual deletions retain the old consumer selection.
+      if (!next.files.has(path) && !presentProbes?.has(path))
         this.deleted.set(
           path,
           affected({
@@ -204,6 +195,8 @@ export class Coordinator {
       ? affected({ changes: untracked, next: graph, tests: next.tests }).ids
       : [];
     this.disk = next;
+    for (const file of this.costs.keys())
+      if (!next.files.has(file)) this.costs.delete(file);
     this.graph = graph;
     this.generation++;
     return next;
@@ -218,13 +211,19 @@ export class Coordinator {
     files,
     scope: requestedScope,
     preparedGeneration,
+    deadline,
     isCurrent,
+    admittedRuntime,
+    probeRuntime,
     signal,
   }: VerificationRequest) {
     const cancel = signal
       ? AbortSignal.any([signal, this.shutdown.signal])
       : this.shutdown.signal;
     cancel.throwIfAborted();
+    const approved = probeRuntime
+      ? await probeRuntime(cancel, deadline ?? Infinity)
+      : admittedRuntime;
     const disk =
       preparedGeneration === undefined
         ? this.reconcile()
@@ -232,15 +231,29 @@ export class Coordinator {
     const generation = this.generation;
     const epoch = this.epoch;
     const normalize = (file: string) => canonical(this.root, file);
-    const targets = [...new Set(files?.map(normalize))];
-    const scope = requestedScope ?? (targets.length ? "targeted" : "workspace");
+    const requested = [...new Set(files?.map(normalize))];
+    const scope =
+      requestedScope ?? (requested.length ? "targeted" : "workspace");
+    const missing: string[] = [];
+    const skippedTargets: { file: string; reason: string }[] = [];
+    const targets: string[] = [];
+    const invalid =
+      requested.some(outside) || (requestedScope && !requested.length);
+    if (!invalid) {
+      for (const file of requested) {
+        if (disk.files.has(file) || this.graph!.edges.has(file)) {
+          targets.push(file);
+          continue;
+        }
+        const reason = skippedTarget(this.root, file);
+        if (reason) skippedTargets.push({ file, reason });
+        else if (this.deleted.has(file)) targets.push(file);
+        else missing.push(file);
+      }
+    }
+    // Reject the whole request before expanding uncertain imports.
+    if (missing.length) targets.length = 0;
     const sources = targets.filter((file) => !disk.tests.includes(file));
-    const missing = targets.filter(
-      (file) =>
-        !disk.files.has(file) &&
-        !this.deleted.has(file) &&
-        !this.graph!.edges.has(file),
-    );
     const dependency = affected({
       changes: requestedScope && kind === "status" ? targets : sources,
       next: this.graph!,
@@ -252,9 +265,9 @@ export class Coordinator {
     ]);
     const selected = targets.length
       ? disk.tests.filter((id) => targets.includes(id) || dependencies.has(id))
-      : requestedScope
-        ? []
-        : disk.tests;
+      : scope === "workspace"
+        ? disk.tests
+        : [];
     for (const file of this.volatileTests) this.forget(file);
     const pending =
       kind === "status"
@@ -271,13 +284,11 @@ export class Coordinator {
       preparedGeneration !== undefined && preparedGeneration !== generation;
     const hermetic =
       this.options.hermetic ?? process.env.GUARDIAN_HERMETIC === "1";
-    if (
-      requestedScope &&
-      (!targets.length ||
-        targets.some((x) => x === ".." || x.startsWith("../")))
-    )
-      reason = "Affected scope requires nonempty workspace paths";
+    if (probeRuntime && !approved) reason = missingRuntime;
+    else if (invalid) reason = "Verification requires nonempty workspace paths";
     else if (missing.length) reason = "Unknown targets: " + missing.join(", ");
+    else if (!targets.length && skippedTargets.length)
+      reason = "No applicable tests";
     else if (!selected.length)
       reason = disk.tests.length ? "No affected tests" : "No discovered tests";
     const invalidRequest = !!reason;
@@ -299,6 +310,9 @@ export class Coordinator {
         restored = !!result;
       }
       if (!result) {
+        // A cancelled forced rerun must leave its selection unverified.
+        if (kind === "run") this.evidence.invalidate(pending);
+        for (const file of pending) this.forget(file);
         this.runId++;
         const start = this.io.clock();
         result = await this.io.execute(
@@ -306,20 +320,47 @@ export class Coordinator {
           pending,
           kind === "coverage",
           cancel,
+          { deadline, costs: this.costs, admittedRuntime: approved },
         );
+        for (const batch of result.metrics ?? [])
+          for (const [file, ms] of Object.entries(batch.fileMs))
+            this.costs.set(file, ms);
         this.lastRunMs = Math.round((this.io.clock() - start) * 100) / 100;
         ran = true;
       }
       cancel.throwIfAborted();
+      // Fence before storing outcomes, including restored coverage. The probe
+      // itself may alter the workspace, so reconcile only after it finishes.
+      const changed =
+        probeRuntime &&
+        approved !== (await probeRuntime(cancel, deadline ?? Infinity));
+      cancel.throwIfAborted();
       this.reconcile();
       stale =
+        result.runtimeChanged === true ||
+        !!changed ||
         this.generation !== generation ||
         this.epoch !== epoch ||
         isCurrent?.() === false;
       reason = stale ? "Workspace changed during verification" : result.reason;
       if (!stale) {
         for (const file of pending) this.forget(file);
-        for (const identity of result.identities ?? []) {
+        if (kind === "coverage") {
+          measures = coverage({ report: result.report, sources, normalize });
+          if (!measures.complete && result.status === "PASS") {
+            reason = "Incomplete coverage";
+            result = {
+              status: "ERROR",
+              reason,
+              failures: [],
+              outcomes: new Map(),
+              metrics: result.metrics,
+            };
+          }
+        }
+        for (const identity of result.status === "ERROR"
+          ? []
+          : (result.identities ?? [])) {
           const items = this.identities.get(identity.file) ?? [];
           items.push(identity);
           this.identities.set(identity.file, items);
@@ -335,8 +376,7 @@ export class Coordinator {
               result.failures.filter((f) => f.file === file),
             );
         }
-        if (kind === "coverage")
-          measures = coverage({ report: result.report, sources, normalize });
+
         if (
           key &&
           ran &&
@@ -352,6 +392,16 @@ export class Coordinator {
         )
           this.evidence.put(key, result);
       } else for (const file of pending) this.forget(file);
+    } else if (!stale && !reason && probeRuntime) {
+      const current = await probeRuntime(cancel, deadline ?? Infinity);
+      cancel.throwIfAborted();
+      this.reconcile();
+      stale =
+        current !== approved ||
+        this.generation !== generation ||
+        this.epoch !== epoch ||
+        isCurrent?.() === false;
+      if (stale) reason = "Workspace changed during verification";
     } else if (!stale && isCurrent?.() === false) {
       stale = true;
       reason = "Workspace changed during verification";
@@ -407,19 +457,31 @@ export class Coordinator {
       reason,
       generation,
       verifiedGeneration:
-        status === "PASS" || status === "FAIL" ? generation : null,
+        status === "PASS" ||
+        (status === "FAIL" && !unverified && !count("skipped"))
+          ? generation
+          : null,
       scope,
       workspaceStatus,
       selected: selected.length,
       executed: executedFiles.length,
       reused: reusedBefore + (restored ? pending.length : 0),
       pending: remaining,
-      selectionReason: targets.length
-        ? dependency.reason
-        : "workspace inventory",
+      ...(skippedTargets.length ? { skippedTargets } : {}),
+      selectionReason:
+        scope === "workspace"
+          ? "workspace inventory"
+          : !targets.length
+            ? reason
+            : sources.some((file) => this.deleted.has(file))
+              ? "previous deletion edges + " + dependency.reason
+              : dependency.reason,
       fingerprint: disk.fingerprint,
       runId: this.runId,
       lastRunMs: this.lastRunMs,
+      ...(ran && result?.metrics && process.env.GUARDIAN_PROFILE === "1"
+        ? { runnerMetrics: result.metrics }
+        : {}),
       executedFiles,
       ...(process.env.GUARDIAN_EVIDENCE === "1" && !stale
         ? {

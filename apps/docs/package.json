@@ -2,7 +2,7 @@
   "name": "bun-lsp-guardian-docs",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "build": "bun scripts/build.ts",
     "verify:build": "bun scripts/verify-build.ts",
@@ -10,19 +10,19 @@
     "format": "bun fmt ."
   },
   "dependencies": {
-    "fumadocs-core": "16.19.7",
-    "fumadocs-mdx": "15.6.4",
-    "fumadocs-ui": "16.19.7",
+    "fumadocs-core": "17.0.3",
+    "fumadocs-mdx": "16.1.6",
+    "fumadocs-ui": "17.0.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "lucide-react": "1.92.0",
+    "lucide-react": "1.94.0",
     "next-themes": "^0.4.6",
     "@fontsource-variable/plus-jakarta-sans": "^5.2.8"
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.3.5",
-    "@types/mdx": "2.0.13",
-    "@types/react": "19.3.3",
+    "@types/mdx": "2.0.14",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "tailwindcss": "4.3.5",
     "@resvg/resvg-js": "2.6.2"

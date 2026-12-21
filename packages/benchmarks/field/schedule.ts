@@ -44,7 +44,7 @@ function dependencies() {
       };
     },
   );
-  const tools = ["typescript", "oxlint"].flatMap((name) => {
+  const tools = ["typescript"].flatMap((name) => {
     const manifest = require.resolve(name + "/package.json");
     const pkg = require(manifest);
     const local = createRequire(manifest);
@@ -80,9 +80,14 @@ function dependencies() {
   return [...types, ...tools];
 }
 export function checkTools(directory: string) {
-  return ["tsc", "oxlint"].map((name) => {
-    const path = Bun.which(name, { PATH: directory });
+  return ["tsc", "bun"].map((name) => {
+    const path =
+      name === "bun" ? Bun.which(name) : Bun.which(name, { PATH: directory });
     if (!path) throw Error("Missing tool: " + name);
+    if (name === "bun") {
+      const s = statSync(path, { bigint: true });
+      return [name, hash([path, s.dev, s.ino, s.ctimeNs, s.size].join(":"))];
+    }
     return [name, hash(readFileSync(path))];
   });
 }
@@ -98,7 +103,7 @@ function environment() {
       version,
       treeDigest(path),
     ]),
-    tools: ["typescript", "oxlint"].map((name) => [
+    tools: ["typescript"].map((name) => [
       name,
       hash(readFileSync(require.resolve(name + "/package.json"))),
     ]),
@@ -170,7 +175,6 @@ export function prepareSession(pair: Pair, arm: Arm): Fixture {
     const bin = join(root, "node_modules/.bin");
     mkdirSync(bin);
     symlinkSync("../typescript/bin/tsc", join(bin, "tsc"));
-    symlinkSync("../oxlint/bin/oxlint", join(bin, "oxlint"));
     checkTools(bin);
     const { size, ...task } = scenarios[pair.scenario];
     const [packages, suites] = sizes[size];

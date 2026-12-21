@@ -1,8 +1,6 @@
 import { record, type Fields } from "../../guardian/src/mcp/protocol";
-import {
-  createInventory,
-  snapshot,
-} from "../../guardian/src/workspace/inventory";
+import { createEffectiveInventory } from "../../guardian/src/workspace/graph";
+import type { Snapshot } from "../../guardian/src/workspace/inventory";
 import { Workstream } from "../../guardian/src/verification/workstream";
 import type { openBroker } from "./broker";
 
@@ -16,7 +14,7 @@ export function acceptanceSession(
   client: Client,
   participants: string[],
   taskId: string,
-  inspect: typeof snapshot = createInventory(root).scan,
+  inspect: (root: string) => Snapshot = createEffectiveInventory(root).scan,
 ) {
   let baseline = inspect(root);
   let latest: Fields | undefined;
@@ -75,8 +73,14 @@ export function acceptanceSession(
             const measured = coverage
               ? await client.status(files, true, signal)
               : undefined;
-            if (measured) report(measured);
+            if (measured) {
+              signal.throwIfAborted();
+              client.assertConnected();
+              report(measured);
+            }
             value = await client.status(files, false, signal);
+            signal.throwIfAborted();
+            client.assertConnected();
             report(value);
             if (
               value.scope !== "affected" ||
@@ -123,6 +127,7 @@ export function acceptanceSession(
   }
   return {
     event,
+    hasChanges: () => baseline.fingerprint !== inspect(root).fingerprint,
     async boundary(
       role: string,
       coverage: boolean,

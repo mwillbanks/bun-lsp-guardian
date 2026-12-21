@@ -1,5 +1,8 @@
 import { record, RpcError, type RequestContext } from "./protocol";
 export class ToolInputError extends RpcError {}
+
+// Reject empty or whitespace-only paths and embedded NULs.
+const pathPattern = /^(?![\s\S]*\0)\s*\S[\s\S]*$/u;
 const tools = [
   {
     name: "get_details",
@@ -26,7 +29,7 @@ export function catalog(ctx: RequestContext) {
   return tools.map(({ name, description }) => ({
     name,
     description,
-    ...(ctx.version === "2024-11-05"
+    ...(ctx.version === "2024-11-05" || ctx.version === "2025-03-26"
       ? {}
       : {
           annotations: {
@@ -47,7 +50,11 @@ export function catalog(ctx: RequestContext) {
             properties: {
               files: {
                 type: "array",
-                items: { type: "string", minLength: 1 },
+                items: {
+                  type: "string",
+                  minLength: 1,
+                  pattern: pathPattern.source,
+                },
                 ...(name === "get_status" ? { minItems: 1 } : {}),
               },
               ...(name === "get_status"
@@ -59,6 +66,27 @@ export function catalog(ctx: RequestContext) {
                   }
                 : {}),
             },
+            ...(name === "get_status"
+              ? {
+                  allOf: [
+                    {
+                      anyOf: [
+                        { properties: { scope: false, files: false } },
+                        { required: ["scope", "files"] },
+                      ],
+                    },
+                    {
+                      anyOf: [
+                        { properties: { baseline: false } },
+                        {
+                          required: ["brief"],
+                          properties: { brief: { const: true } },
+                        },
+                      ],
+                    },
+                  ],
+                }
+              : {}),
           }),
     },
   }));
@@ -95,7 +123,7 @@ export function toolCall(ctx: RequestContext) {
       (!Array.isArray(args.files) ||
         args.files.some(
           (file: unknown) =>
-            typeof file !== "string" || !file.trim() || file.includes("\0"),
+            typeof file !== "string" || !pathPattern.test(file),
         )))
   )
     throw new ToolInputError(-32602, "Invalid tool arguments");

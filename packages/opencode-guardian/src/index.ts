@@ -4,12 +4,13 @@ import { projectCatalog } from "./catalog";
 import { Plugin } from "@opencode/plugin";
 import { appendFileSync, readFileSync } from "node:fs";
 import { delta, toolBlock } from "./delivery";
-import { snapshot } from "../../guardian/src/workspace/inventory";
+import { createEffectiveInventory } from "../../guardian/src/workspace/graph";
 
 export default Plugin.define({
   id: "guardian-context",
   async setup(ctx) {
     const { trace, mode = "project", mailbox, role } = ctx.options;
+    let inventory: ReturnType<typeof createEffectiveInventory> | undefined;
     const sessions = new Map<string, { step: number; last?: string }>();
     await ctx.session.hook("context", async (event) => {
       const current = sessions.get(event.sessionID) ?? { step: 0 };
@@ -66,10 +67,11 @@ export default Plugin.define({
             raw.id !== current.last &&
             (mode !== "managed" || current.step === 0 || raw.status !== "PASS")
           ) {
+            inventory ??= createEffectiveInventory(ctx.location.directory);
             const evidence = delta(
               raw,
               role,
-              snapshot(ctx.location.directory).fingerprint,
+              inventory.scan().fingerprint,
               current.last,
             );
             if (evidence) {

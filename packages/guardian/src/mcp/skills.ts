@@ -31,6 +31,9 @@ export function skillRequest(
 ): Record<string, unknown> | undefined {
   const { uri, cursor } = params;
   switch (method) {
+    case "resources/templates/list":
+      if (cursor !== undefined) throw new RangeError("Invalid Guardian cursor");
+      return { ...complete, resourceTemplates: [] };
     case "skills/list": {
       const { items, ...metadata } = page(skillCatalog(), cursor, method);
       return { ...metadata, skills: items };

@@ -139,5 +139,12 @@ export async function connect(
       },
     };
   }
-  return { call, cancellable, close, pid: child.pid };
+  return {
+    call,
+    cancellable,
+    close,
+    pid: child.pid,
+    request,
+    peakRss: () => child.resourceUsage()?.maxRSS,
+  };
 }

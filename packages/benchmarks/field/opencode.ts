@@ -77,7 +77,7 @@ export function shellCategory(command: unknown): Delivery["category"] {
       if (/^(?:guardian skills|bun (?:run )?intent (?:list|load))\b/.test(part))
         return "skill";
       if (
-        /^(?:\w+=\S+\s+)*(?:(?:bunx?(?:\s+--no-install)?\s+(?:run\s+)?)?(?:\.?\/?node_modules\/\.bin\/)?(?:tsc|tsgo|tsrs|oxlint|typecheck|check:types|lint)\b|bun\s+(?:run\s+)?test\b)/.test(
+        /^(?:\w+=\S+\s+)*(?:(?:bunx?(?:\s+--no-install)?\s+(?:run\s+)?)?(?:\.?\/?node_modules\/\.bin\/)?(?:tsc|tsgo|tsrs|oxlint|typecheck|check:types|lint)\b|bun\s+(?:run\s+)?(?:test|lint)\b)/.test(
           part,
         ) ||
         /^(?:cat|head|tail|rg|grep|sed)\s.*(?:\/shell\/.*\.out|\.(?:log|lcov)\b)/.test(

@@ -103,8 +103,8 @@ export function Home() {
             </h1>
             <p>
               Guardian is an MCP server for coding agents. Run affected Bun
-              tests, TypeScript and Oxlint once. Let teammates reuse the result
-              while the inputs stay the same.
+              tests, TypeScript and Bun lint once. Let teammates reuse the
+              result while the inputs stay the same.
             </p>
             <div className="actions">
               <a href={sitePath("/setup/")}>
