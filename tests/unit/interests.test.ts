@@ -186,7 +186,7 @@ test("active overlapping filters coalesce saves and retain remaining consumers",
   );
   auto.enroll(owner, { patterns: ["src/**"] }, first.signal);
   auto.enroll(owner, { patterns: ["**/*.ts"] }, second.signal);
-  owner.invalidate("docs/a.md");
+  for (let i = 0; i < 256; i++) owner.invalidate(`docs/${i}.md`);
   expect(scheduled.size).toBe(0);
   owner.invalidate("src/a.ts");
   owner.invalidate("src/b.ts");

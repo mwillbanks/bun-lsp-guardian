@@ -143,6 +143,7 @@ export class Interests {
   private lifetime?: AbortController;
   private recovering = false;
   private affected = new Map<string, string[]>();
+  private affectedOverflow = false;
   constructor(
     private ownerId: string = crypto.randomUUID(),
     private start?: (signal: AbortSignal) => Promise<void>,
@@ -193,6 +194,7 @@ export class Interests {
     this.generation = -1;
     this.latest.clear();
     this.affected.clear();
+    this.affectedOverflow = false;
     this.dirty.clear();
     this.ready = undefined;
     if (this.listeners.size)
@@ -238,6 +240,7 @@ export class Interests {
       if (!this.listeners.size) {
         this.latest.clear();
         this.affected.clear();
+        this.affectedOverflow = false;
         this.dirty.clear();
       }
     };
@@ -251,11 +254,14 @@ export class Interests {
 
   invalidate(file?: string, affectedFiles?: string[]) {
     if (!this.listeners.size) return;
-    if (file && affectedFiles && this.affected.size < 256)
-      this.affected.set(file, affectedFiles);
+    if (file && affectedFiles) {
+      if (this.affected.size < 256 || this.affected.has(file))
+        this.affected.set(file, affectedFiles);
+      else if (affectedFiles.length) this.affectedOverflow = true;
+    }
     if (this.dirty.has(file ?? "")) return;
-    if (this.dirty.size >= 256) file = undefined;
-    this.dirty.add(file ?? "");
+    // Bound duplicate suppression, not the paths delivered to subscribers.
+    if (this.dirty.size < 256) this.dirty.add(file ?? "");
     this.emit(
       {
         changedFile: file,
@@ -341,6 +347,16 @@ export class Interests {
     const affectedFiles = [
       ...new Set(paths.flatMap((file) => this.affected.get(file) ?? [])),
     ];
+    // Untracked dependencies may belong to any later scope until reset.
+    if (this.affectedOverflow && paths.some((file) => !this.affected.has(file)))
+      this.emit(
+        {
+          ownerId: ownerId ?? this.ownerId,
+          transition: "gap",
+          status: "STALE",
+        },
+        [],
+      );
     for (const file of paths) this.affected.delete(file);
     this.emit(
       {
