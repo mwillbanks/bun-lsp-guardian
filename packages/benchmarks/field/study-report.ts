@@ -7,6 +7,7 @@ import { forecast } from "./report";
 import { astraShort } from "./cost";
 import { outputBounds } from "./decision";
 import { grade } from "./grade";
+import { fullStudyRoot } from "./study-identity";
 type Row = Parameters<typeof attributable>[0];
 
 // Retain every attempted team; incomplete results never enter the paired comparison.
@@ -91,10 +92,7 @@ function score(r: Row) {
     fallback: r.roles.filter((x) => x.fallback).length,
   };
 }
-export function studyReport(
-  id: string,
-  root = join(import.meta.dir, "../../../bin/full-study"),
-) {
+export function studyReport(id: string, root = fullStudyRoot()) {
   if (!/^full-[a-z0-9-]+$/.test(id)) throw Error("Invalid study ID");
   const dir = join(root, id);
   const read = (name: string) =>

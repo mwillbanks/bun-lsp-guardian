@@ -2,11 +2,14 @@ import { expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Pair, Scenario } from "../../packages/benchmarks/field/contract";
 import { summarizeTeam } from "../../packages/benchmarks/field/cohorts";
@@ -32,7 +35,9 @@ import {
 } from "../../packages/benchmarks/field/pilot";
 import * as schedule from "../../packages/benchmarks/field/schedule";
 import * as session from "../../packages/benchmarks/field/session";
+import * as studyIdentity from "../../packages/benchmarks/field/study-identity";
 import { studyReport } from "../../packages/benchmarks/field/study-report";
+import { study } from "../../packages/benchmarks/field/study";
 import { recordStep } from "../../packages/benchmarks/field/timeline";
 import { summarizeAttempt } from "../../packages/benchmarks/field/validate";
 
@@ -240,6 +245,13 @@ function matrixConfig(runId: string) {
 // Replace only the external process and session boundaries. Keep the file
 // formats, instrumentation hashes, grades, ledgers and report calculations real.
 function offline() {
+  const fixture = mkdtempSync(join(tmpdir(), "guardian-adapter-"));
+  const bundle = join(fixture, "index.js");
+  write(join(fixture, "package.json"), { exports: { ".": "./index.js" } });
+  writeFileSync(bundle, "export default 'original';");
+  const matrixRoot = spyOn(studyIdentity, "matrixPluginRoot").mockReturnValue(
+    fixture,
+  );
   const keys = [
     "CODEX_HOME",
     "GUARDIAN_CONTINUE_PILOT",
@@ -274,9 +286,14 @@ function offline() {
     attempt(spec),
   );
   return {
+    bundle,
+    fixture,
     commands,
     run,
+    scheduleSpy,
     [Symbol.dispose]() {
+      matrixRoot.mockRestore();
+      rmSync(fixture, { recursive: true, force: true });
       run.mockRestore();
       scheduleSpy.mockRestore();
       spawn.mockRestore();
@@ -558,6 +575,58 @@ test("matrix canary resumes reviewed timeouts without imputing usage or replayin
   });
 });
 
+test("the matrix canary rejects changed or missing adapter bundles before continuation", async () => {
+  using host = offline();
+  using files = evidence();
+  const pilot = matrixConfig(files.runId);
+  expect(await runMatrix(pilot)).toEqual({ completed: 4, canary: true });
+  expect(await runMatrix(pilot)).toEqual({ completed: 4, canary: true });
+  const manifest = files.path("matrix.json");
+  const original = readFileSync(manifest, "utf8");
+  process.env.GUARDIAN_CONTINUE_PILOT = files.runId;
+  process.env.GUARDIAN_REVIEWED_RUNNER = "reviewed-runner";
+  writeFileSync(host.bundle, "export default 'changed';");
+  await expect(runMatrix(pilot)).rejects.toThrow("use a new run ID");
+  unlinkSync(host.bundle);
+  await expect(runMatrix(pilot)).rejects.toThrow(
+    "build the opencode-guardian package",
+  );
+  expect(host.run).toHaveBeenCalledTimes(4);
+  expect(readFileSync(manifest, "utf8")).toBe(original);
+});
+
+test("the full study rejects changed or missing staged bundles before launching another team", async () => {
+  using host = offline();
+  using log = spyOn(console, "log").mockImplementation(() => {});
+  const runId = "full-" + crypto.randomUUID();
+  const root = host.fixture;
+  const directory = join(root, runId);
+  const bundle = join(root, "plugin/index.js");
+  const quota = "10% used of Pro 10080min window";
+  using studyRoot = spyOn(studyIdentity, "fullStudyRoot").mockReturnValue(root);
+  const resume = () => study(runId, quota);
+  host.scheduleSpy.mockImplementation((phase, seed) =>
+    pairs(phase, seed).slice(0, 1),
+  );
+  mkdirSync(join(root, "plugin"));
+  writeFileSync(bundle, "export default 'original';");
+  writeFileSync(join(root, "mcp-lsp-bridge"), "fixture guardian");
+  await resume();
+  await resume();
+  const manifest = join(directory, "manifest.json");
+  const original = readFileSync(manifest, "utf8");
+  unlinkSync(join(directory, "full-assertion-42-1-A.json"));
+  unlinkSync(join(directory, "full-assertion-42-1-A.started"));
+  writeFileSync(bundle, "export default 'changed';");
+  await expect(resume()).rejects.toThrow("use a new run ID");
+  unlinkSync(bundle);
+  await expect(resume()).rejects.toThrow(
+    "restore the staged full-study plugin",
+  );
+  expect(host.run).toHaveBeenCalledTimes(2);
+  expect(readFileSync(manifest, "utf8")).toBe(original);
+});
+
 test("matrix rejects tampered, stale or unreconciled measurements", async () => {
   using host = offline();
   using files = evidence();
@@ -625,7 +694,7 @@ test("matrix rejects tampered, stale or unreconciled measurements", async () => 
   expect(() => matrixReport(files.runId)).toThrow("private evidence");
   chmodSync(files.dir, 0o755);
   expect(() => matrixReport(files.runId)).toThrow("private directory");
-  await expect(runMatrix(config)).rejects.toThrow("manifest mismatch");
+  await expect(runMatrix(config)).rejects.toThrow("private matrix directory");
 });
 
 test("matrix never restarts interrupted work and rejects identical baseline binaries", async () => {

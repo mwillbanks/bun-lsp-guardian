@@ -9,6 +9,11 @@ import { withFinalization } from "./broker";
 import { createOpenCodeDriver } from "./opencode";
 import { attributable, timedOut } from "./matrix";
 import { missingResult } from "./study-report";
+import {
+  adapterDigest,
+  fullStudyRoot,
+  requireStudyIdentity,
+} from "./study-identity";
 
 export async function study(runId: string, quota: string) {
   if (
@@ -16,9 +21,9 @@ export async function study(runId: string, quota: string) {
     !/^\d{1,2}% used of Pro 10080min window$/.test(quota)
   )
     throw Error("Expected a private run ID and subscription quota");
-  const root = join(import.meta.dir, "../../../bin/full-study"),
-    guardian = join(root, "mcp-lsp-bridge"),
-    plugin = join(root, "plugin");
+  const root = fullStudyRoot();
+  const guardian = join(root, "mcp-lsp-bridge");
+  const plugin = join(root, "plugin");
   const dir = join(root, runId);
   const config = {
     runId,
@@ -34,12 +39,16 @@ export async function study(runId: string, quota: string) {
   };
   const pairs = planPairs("full", 42);
   const hash = (path: string) => Bun.SHA256.hash(readFileSync(path), "hex");
+  const adapter = adapterDigest(
+    join(plugin, "index.js"),
+    "restore the staged full-study plugin",
+  );
   const manifest = {
     ...manifestFor(config),
     phase: "full",
     version: 4,
     pairs,
-    plugin: hash(join(plugin, "index.js")),
+    plugin: adapter,
     runner: hash(import.meta.path),
   };
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -48,13 +57,10 @@ export async function study(runId: string, quota: string) {
       flag: "wx",
       mode: 0o600,
     });
-  if (existsSync(join(dir, "manifest.json"))) {
-    if (
-      readFileSync(join(dir, "manifest.json"), "utf8") !==
-      JSON.stringify(manifest)
-    )
-      throw Error("Study identity changed");
-  } else save("manifest.json", manifest);
+
+  const manifestPath = join(dir, "manifest.json");
+  if (existsSync(manifestPath)) requireStudyIdentity(manifestPath, [manifest]);
+  else save("manifest.json", manifest);
   for (const pair of pairs)
     for (const arm of pair.order) {
       const label = arm === "cli" ? ("A" as const) : ("D" as const);

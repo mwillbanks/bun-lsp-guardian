@@ -157,6 +157,8 @@ Before changing Guardian, build the baseline with `bun run build --outdir ./bin/
 
 Use a fresh private run ID and a reviewed pilot configuration. Run `bun run benchmark field pilot --seed 42 --config <config-path>`. Inspect the four leaf teams before continuing. Use `bun run benchmark field report --matrix <run-id>` for the decision report. Never replace timed-out teams with better attempts.
 
+The canary and its continuation require the same built OpenCode adapter. A source-only matrix manifest cannot resume. Keep the earlier evidence and use a new private run ID after changing the adapter.
+
 Version 3 compares native commands (A), frozen Guardian (B), shorter results and discovery (C), and workstream checkpoints with external acceptance (D). Compare matched successes separately from all attempts. Missing usage remains unknown. Do not apply these labels to older runs.
 
 ## Delivery evidence
