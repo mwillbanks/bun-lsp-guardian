@@ -358,7 +358,9 @@ export class Coordinator {
             };
           }
         }
-        for (const identity of result.status === "ERROR"
+        const unattributed = result.failures.some((failure) => !failure.file);
+        if (unattributed) this.evidence.invalidate(pending);
+        for (const identity of result.status === "ERROR" || unattributed
           ? []
           : (result.identities ?? [])) {
           const items = this.identities.get(identity.file) ?? [];
@@ -367,7 +369,7 @@ export class Coordinator {
         }
         for (const file of pending) {
           const outcome = result.outcomes.get(file);
-          if (!outcome || result.failures.some((f) => !f.file)) continue;
+          if (!outcome || unattributed) continue;
           if (result.status === "ERROR" && outcome !== "skipped") continue;
           this.outcomes.set(file, outcome);
           if (outcome === "failed")
@@ -388,7 +390,7 @@ export class Coordinator {
               result!.outcomes.has(file) &&
               result!.outcomes.get(file) !== "skipped",
           ) &&
-          !result.failures.some((f) => !f.file)
+          !unattributed
         )
           this.evidence.put(key, result);
       } else for (const file of pending) this.forget(file);

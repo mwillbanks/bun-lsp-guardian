@@ -218,6 +218,155 @@ test("nested duplicate names retain the correct failure and line breaks", () => 
   expect(result.outcomes.get(selected[0])).toBe("passed");
 });
 
+const nestedReport =
+  '<testsuites tests="2" failures="1" errors="0">' +
+  '<testsuite tests="2" failures="1" errors="0">' +
+  '<testsuite file="a.test.ts" tests="1" failures="0" errors="0"><testcase name="passes"/></testsuite>' +
+  '<testsuite file="b.test.ts" tests="1" failures="1" errors="0"><testcase name="fails"><failure>Case failed</failure></testcase></testsuite>' +
+  "</testsuite></testsuites>";
+const mixedReport = nestedReport
+  .replaceAll('errors="0"><testsuite', 'errors="1"><testsuite')
+  .replace(
+    "</testsuite></testsuites>",
+    "<error>Suite setup failed</error></testsuite></testsuites>",
+  );
+
+test("nested JUnit totals must agree with their own subtrees", () => {
+  const evidence = { selected, exitCode: 1 };
+  const valid = classifyRun({ ...evidence, xml: nestedReport });
+  expect([...valid.outcomes]).toEqual([
+    [selected[0], "passed"],
+    [selected[1], "failed"],
+  ]);
+
+  for (const count of ["NaN", "-1", "1.5", "9007199254740992", "2"]) {
+    const invalid = classifyRun({
+      ...evidence,
+      xml: nestedReport.replace('failures="1"', 'failures="' + count + '"'),
+    });
+    expect(invalid.status).toBe("ERROR");
+    expect(invalid.outcomes.size).toBe(0);
+    expect(invalid.identities).toBeUndefined();
+    expect(
+      invalid.failures.some(({ message }) => message === "Case failed"),
+    ).toBeTrue();
+  }
+  const skippedTodo = nestedReport
+    .replaceAll('tests="2" failures="1"', 'tests="3" failures="1" skipped="1"')
+    .replace(
+      'file="a.test.ts" tests="1"',
+      'file="a.test.ts" tests="2" skipped="1"',
+    )
+    .replace(
+      '<testcase name="passes"/>',
+      '<testcase name="passes"/><testcase name="todo"><skipped/></testcase>',
+    );
+  expect(
+    classifyRun({ ...evidence, xml: skippedTodo }).outcomes.get(selected[0]),
+  ).toBe("passed");
+  for (const count of ["NaN", "-1", "0", "2"])
+    expect(
+      classifyRun({
+        ...evidence,
+        xml: skippedTodo.replace('skipped="1"', 'skipped="' + count + '"'),
+      }).outcomes.size,
+    ).toBe(0);
+  const namedCase = nestedReport.replace(
+    'name="fails"',
+    'name="(unhandled error)" assertions="0" time="0.000" line="12"',
+  );
+  const named = classifyRun({ ...evidence, xml: namedCase });
+  expect(named.outcomes.get(selected[0])).toBe("passed");
+  expect(named.failures).toEqual([
+    {
+      file: selected[1],
+      line: 11,
+      test: "(unhandled error)",
+      message: "Case failed",
+    },
+  ]);
+});
+
+test.each([
+  ["suite error", mixedReport],
+  [
+    "Bun unhandled error",
+    nestedReport
+      .replaceAll('tests="2" failures="1"', 'tests="3" failures="2"')
+      .replace(
+        'file="b.test.ts" tests="1" failures="1"',
+        'file="b.test.ts" tests="2" failures="2"',
+      )
+      .replace(
+        "Case failed</failure></testcase>",
+        'Case failed</failure></testcase><testcase name="(unhandled error)" assertions="0" time="0.000"><failure>Suite setup failed</failure></testcase>',
+      ),
+  ],
+])(
+  "mixed %s and case failures cannot verify or restore passing siblings",
+  async (_kind, report) => {
+    const mixed = classifyRun({ selected, xml: report, exitCode: 1 });
+    expect(mixed.status).toBe("FAIL");
+    expect(mixed.outcomes.size).toBe(0);
+    expect(mixed.identities).toBeUndefined();
+    expect(mixed.failures).toEqual([
+      { file: "", line: 0, test: "bun test", message: "Suite setup failed" },
+      { file: selected[1], line: 0, test: "fails", message: "Case failed" },
+    ]);
+
+    let fingerprint = "before";
+    const calls: string[][] = [];
+    const sibling = { kind: "status" as const, files: [selected[0]] };
+    const coordinator = new Coordinator(
+      "/",
+      {
+        scan: () => ({
+          fingerprint,
+          files: new Map(selected.map((file) => [file, fingerprint])),
+          tests: selected,
+        }),
+        graph: () => ({ edges: new Map(), uncertain: new Set() }),
+        clock: () => 0,
+        execute: async (_root, files) => {
+          calls.push(files);
+          if (files.length === selected.length) return mixed;
+          return {
+            status: "PASS",
+            outcomes: new Map([[selected[0], "passed"]]),
+            failures: [],
+          };
+        },
+      },
+      { hermetic: true },
+    );
+    try {
+      await coordinator.verify(sibling);
+      fingerprint = "mixed";
+      expect(await coordinator.verify({ kind: "status" })).toMatchObject({
+        status: "FAIL",
+        passingFiles: 0,
+      });
+      expect(await coordinator.verify(sibling)).toMatchObject({
+        status: "PASS",
+        executedFiles: [selected[0]],
+      });
+      fingerprint = "before";
+      expect(await coordinator.verify(sibling)).toMatchObject({
+        status: "PASS",
+        executedFiles: [selected[0]],
+      });
+      expect(calls).toEqual([
+        [selected[0]],
+        selected,
+        [selected[0]],
+        [selected[0]],
+      ]);
+    } finally {
+      await coordinator.close();
+    }
+  },
+);
+
 test("missing, malformed, skipped and partial evidence cannot pass", () => {
   for (const report of [
     undefined,

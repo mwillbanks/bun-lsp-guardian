@@ -59,12 +59,15 @@ export function classifyRun({
     process.env.GUARDIAN_EVIDENCE === "1" ? [] : undefined;
   const expected = new Set(selected);
   const seen = new Set<string>();
-  function infrastructure(reason: string): RunResult {
+  function infrastructure(
+    reason: string,
+    diagnostics: Failure[] = [],
+  ): RunResult {
     return {
       status: "ERROR",
       reason: reason.slice(0, 8192),
       outcomes: new Map(),
-      failures: [],
+      failures: diagnostics,
     };
   }
   if (termination || signal || exitCode === null)
@@ -81,18 +84,26 @@ export function classifyRun({
   if (expected.size !== selected.length)
     return infrastructure("Duplicate test file");
   let reason: string | undefined;
-  let declaredFailure = false;
+  let suiteFailure = false;
   try {
     if (!xml) throw Error("Missing JUnit report");
-    const { cases, declaredFailures, declaredTests } = parseJUnit(xml);
-    declaredFailure = declaredFailures > 0;
-    if (declaredTests > cases.length)
-      return infrastructure("Incomplete JUnit report");
+    const { cases, suiteFailures, incomplete } = parseJUnit(xml);
+    suiteFailure = suiteFailures.length > 0;
+    for (const message of suiteFailures)
+      failures.push({
+        file: "",
+        line: 0,
+        test: "bun test",
+        message: message.slice(0, 8192),
+      });
     for (const item of cases) {
       const file = normalize(item.file);
       const identity = JSON.stringify([file, item.suite, item.test, item.line]);
       if (seen.has(identity))
-        return infrastructure("Duplicate JUnit testcase: " + item.test);
+        return infrastructure(
+          "Duplicate JUnit testcase: " + item.test,
+          suiteFailure ? failures : [],
+        );
       seen.add(identity);
       if (metrics)
         metrics.fileMs[file] = (metrics.fileMs[file] ?? 0) + item.durationMs;
@@ -113,10 +124,21 @@ export function classifyRun({
         outcomes.set(file, "passed");
       else if (!outcomes.has(file)) outcomes.set(file, "skipped");
     }
+    if (incomplete) {
+      failures.push({
+        file: "",
+        line: 0,
+        test: "bun test",
+        message: "Incomplete JUnit report",
+      });
+      return { ...infrastructure("Incomplete JUnit report"), failures };
+    }
   } catch (error) {
     return infrastructure(String(error) + ": " + (output?.slice(-4096) ?? ""));
   }
-  if (reason) return infrastructure(reason);
+  if (reason) return infrastructure(reason, suiteFailure ? failures : []);
+  if (failures.some(({ file }) => !file))
+    return { status: "FAIL", outcomes: new Map(), failures };
   const missing = !expected.size || outcomes.size !== expected.size;
   const skipped = [...outcomes.values()].includes("skipped");
   if ((missing || skipped) && failures.length)
@@ -124,17 +146,22 @@ export function classifyRun({
       "Incomplete JUnit report: missing or skipped selected file; " +
         failures[0].message,
     );
-  if (exitCode || failures.length || declaredFailure) {
+  if (exitCode || failures.length) {
     // Import and hook failures may produce no attributable testcase.
     // Keep their diagnostic, but certify none of the sibling outcomes.
     if (!failures.length) {
-      outcomes.clear();
-      failures.push({
-        file: "",
-        line: 0,
-        test: "bun test",
-        message: output?.slice(-8192) || "Runner failure",
-      });
+      return {
+        status: "FAIL",
+        outcomes: new Map(),
+        failures: [
+          {
+            file: "",
+            line: 0,
+            test: "bun test",
+            message: output?.slice(-8192) || "Runner failure",
+          },
+        ],
+      };
     }
     return { status: "FAIL", outcomes, failures, reason, identities };
   }
