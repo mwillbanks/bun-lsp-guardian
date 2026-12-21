@@ -29,7 +29,12 @@ import {
   type ParseError,
 } from "jsonc-parser";
 import { supportedBun } from "../runtime";
-import { hasExecuteAccess, inspectLaunch, statIfPresent } from "./launch";
+import {
+  hasExecuteAccess,
+  inspectLaunch,
+  isGuardianLaunch,
+  statIfPresent,
+} from "./launch";
 type Choice = "skip" | "migrate" | "replace";
 export type Context = {
   decide?: (client: string, path: string, options: Choice[]) => Choice;
@@ -91,22 +96,23 @@ function readConfig(path: string, client: Client) {
         : [key, "guardian"];
       assertUniqueKeys(findNodeAtLocation(tree, registration), path, true);
     }
-    if (nested && Object.hasOwn(section, "guardian"))
+    if (nested && registered(section, true))
       throw Error("Conflicting Guardian registrations: " + path);
   }
   return { path, stat, before, toml, data, key, section, nested, servers };
 }
 
-function aliasNames(servers: Fields) {
+function aliasNames(servers: Fields, opencode: boolean) {
   return Object.keys(servers).filter(
-    (name) =>
-      name !== "guardian" &&
-      /\b(?:guardian|mcp-lsp-bridge)\b/.test(JSON.stringify(servers[name])),
+    (name) => name !== "guardian" && isGuardianLaunch(servers[name], opencode),
   );
 }
 
-function registered(servers: Fields) {
-  return Object.hasOwn(servers, "guardian") || aliasNames(servers).length > 0;
+function registered(servers: Fields, opencode: boolean) {
+  return (
+    Object.hasOwn(servers, "guardian") ||
+    aliasNames(servers, opencode).length > 0
+  );
 }
 
 function inspect(c: Context, client: Client, base: string) {
@@ -116,8 +122,8 @@ function inspect(c: Context, client: Client, base: string) {
   let duplicate = false;
   if (jsonc && lstatSync(base, { throwIfNoEntry: false })) {
     const json = readConfig(base, client);
-    if (registered(json.servers)) {
-      duplicate = registered(file.servers);
+    if (registered(json.servers, opencode)) {
+      duplicate = registered(file.servers, opencode);
       if (!duplicate) file = json;
     }
   }
@@ -133,7 +139,7 @@ function inspect(c: Context, client: Client, base: string) {
           env,
           ...(client.style === "vscode" ? { type: "stdio" } : {}),
         };
-  const aliases = aliasNames(servers);
+  const aliases = aliasNames(servers, opencode);
   const present = Object.hasOwn(servers, "guardian");
   const current = servers.guardian;
   const existing = record(current) ? current.command : undefined;

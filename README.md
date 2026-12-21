@@ -26,6 +26,8 @@ Install Guardian globally:
 bun install -g @mwillbanks/bun-lsp-guardian
 ```
 
+Setup reports existing Guardian launches under other registration names. It preserves unrelated servers and their settings.
+
 Preview registration, then connect the client you use:
 
 ```sh

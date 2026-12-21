@@ -58,6 +58,89 @@ function interpreter(path: string) {
   }
 }
 
+function launchArgv(entry: Record<string, unknown>, opencode: boolean) {
+  const argv = opencode
+    ? entry.command
+    : [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])];
+  if (
+    !Array.isArray(argv) ||
+    !argv[0] ||
+    !argv.every((arg): arg is string => typeof arg === "string") ||
+    (!opencode && entry.args !== undefined && !Array.isArray(entry.args))
+  )
+    return undefined;
+  return argv;
+}
+
+function programName(command: string) {
+  return command
+    .split(/[/\\]/)
+    .at(-1)
+    ?.replace(/\.(?:exe|cmd)$/, "");
+}
+
+function isBridgeSource(source: string | undefined) {
+  return source !== undefined && /(?:^|[/\\])mcp-lsp-bridge\.ts$/.test(source);
+}
+
+function isGuardianPackage(name: string | undefined) {
+  return (
+    name !== undefined &&
+    /^@mwillbanks\/bun-lsp-guardian(?:@[^/\s]+)?$/.test(name)
+  );
+}
+
+export function isGuardianLaunch(entry: unknown, opencode: boolean) {
+  if (!record(entry) || entry.url !== undefined || entry.type === "remote")
+    return false;
+  const argv = launchArgv(entry, opencode);
+  if (!argv) return false;
+
+  let i = 0;
+  if (programName(argv[i]) === "env") {
+    i++;
+    if (argv[i] === "--") i++;
+    while (/^[A-Za-z_]\w*=/.test(argv[i] ?? "")) i++;
+  }
+  const command = argv[i];
+  if (!command) return false;
+  const program = programName(command);
+  if (
+    program === "guardian" ||
+    program === "mcp-lsp-bridge" ||
+    isBridgeSource(command)
+  )
+    return true;
+
+  i++;
+  if (program === "bun" && argv[i] !== "x") {
+    if (argv[i] === "run") i++;
+    return isBridgeSource(argv[i]);
+  }
+  if (program === "bun" && argv[i] === "x") i++;
+  else if (program === "npm" && argv[i] === "exec") i++;
+  else if (program !== "bunx" && program !== "npx") return false;
+  const packages: string[] = [];
+  while (true) {
+    const option = argv[i];
+    if (option === "--package") {
+      const packageName = argv[i + 1];
+      if (packageName === undefined) return false;
+      packages.push(packageName);
+      i += 2;
+    } else if (option?.startsWith("--package=")) {
+      packages.push(option.slice("--package=".length));
+      i++;
+    } else if (option === "-y" || option === "--yes" || option === "--bun") {
+      i++;
+    } else break;
+  }
+  if (argv[i] === "--") i++;
+  return packages.length
+    ? packages.some(isGuardianPackage) && argv[i] === "guardian"
+    : isGuardianPackage(argv[i]);
+}
+
 // Inspect paths without running commands from client configuration.
 export function inspectLaunch(c: Context, entry: unknown, opencode: boolean) {
   if (!record(entry))
@@ -67,14 +150,9 @@ export function inspectLaunch(c: Context, entry: unknown, opencode: boolean) {
   if (entry.url !== undefined || entry.type === "remote")
     return issue("unsupported", "Guardian requires a local stdio command.");
 
-  const argv = opencode
-    ? entry.command
-    : [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])];
+  const argv = launchArgv(entry, opencode);
   if (
-    !Array.isArray(argv) ||
-    !argv[0] ||
-    argv.some((arg) => typeof arg !== "string") ||
-    (!opencode && entry.args !== undefined && !Array.isArray(entry.args)) ||
+    !argv ||
     (entry.cwd !== undefined && (typeof entry.cwd !== "string" || !entry.cwd))
   )
     return issue(
@@ -93,7 +171,7 @@ export function inspectLaunch(c: Context, entry: unknown, opencode: boolean) {
   const path =
     record(env) && typeof env.PATH === "string" ? env.PATH : c.env.PATH;
   const options = { cwd, PATH: path };
-  const [command, ...args] = argv as string[];
+  const [command, ...args] = argv;
   const executable = c.which(command, options);
   const candidate = executable ?? command;
   const file = /[/\\]/.test(candidate) ? resolve(cwd, candidate) : undefined;

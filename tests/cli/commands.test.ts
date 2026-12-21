@@ -204,6 +204,95 @@ test("diagnose each client and provider without hiding healthy registrations", (
     ]),
   );
 });
+test("setup and removal preserve unrelated servers mentioning Guardian", () => {
+  using c = fixture();
+  const path = join(c.root, ".mcp.json");
+  const unrelated = {
+    command: "node",
+    args: ["server.js", "mcp-lsp-bridge.ts"],
+    env: { PROJECT: "guardian" },
+  };
+  writeFileSync(path, JSON.stringify({ mcpServers: { checks: unrelated } }));
+  const args = ["--project", "--client", "claude"];
+
+  for (const [remove, status] of [
+    [false, "install"],
+    [true, "remove"],
+  ] as const) {
+    expect(configure(c, args, remove).clients[0].status).toBe(status);
+    const { mcpServers } = JSON.parse(readFileSync(path, "utf8"));
+    expect(mcpServers.checks).toEqual(unrelated);
+    expect(Object.hasOwn(mcpServers, "guardian")).toBe(!remove);
+  }
+});
+
+test("preserve Guardian aliases across launch wrappers and configuration scopes", () => {
+  using c = fixture();
+  const json = join(c.root, "opencode.json");
+  const jsonc = json + "c";
+  const args = ["--project", "--client", "opencode"];
+  const alias = (command: string[]) =>
+    JSON.stringify({ mcp: { checks: { type: "local", command } } });
+  const wrapped = [
+    ["C:\\tools\\guardian.exe"],
+    ["bin/mcp-lsp-bridge"],
+    ["env", "GUARDIAN_SHARED=1", "guardian"],
+    ["env", "--", "PROJECT=guardian", "guardian"],
+    ["bun", "run", "/checkout/mcp-lsp-bridge.ts"],
+    ["bunx", "--bun", "@mwillbanks/bun-lsp-guardian@latest"],
+    ["bun", "x", "@mwillbanks/bun-lsp-guardian"],
+    ["npx", "-y", "@mwillbanks/bun-lsp-guardian"],
+    ["npm", "exec", "--", "@mwillbanks/bun-lsp-guardian"],
+    ["bunx", "--package", "@mwillbanks/bun-lsp-guardian", "guardian"],
+    [
+      "npm",
+      "exec",
+      "--package=@mwillbanks/bun-lsp-guardian",
+      "--package=chalk",
+      "--",
+      "guardian",
+    ],
+  ];
+  for (const command of [
+    ["env", "--", "PROJECT=guardian", "node", "guardian"],
+    ["bunx", "other", "--package", "@mwillbanks/bun-lsp-guardian"],
+    [
+      "npm",
+      "exec",
+      "--package=@mwillbanks/bun-lsp-guardian",
+      "--",
+      "node",
+      "guardian",
+    ],
+  ]) {
+    writeFileSync(json, alias(command));
+    expect(configure(c, [...args, "--dry-run"], false).clients[0].status).toBe(
+      "install",
+    );
+  }
+  for (const command of wrapped) {
+    const source = alias(command);
+    writeFileSync(json, source);
+    expect(configure(c, args, false).clients[0].status).toBe("alias");
+    expect(readFileSync(json, "utf8")).toBe(source);
+  }
+  const jsoncSource = "// preserve the alias\n" + alias(["guardian"]);
+  writeFileSync(jsonc, jsoncSource);
+  expect(configure(c, args, false).clients[0].status).toBe("duplicate");
+  expect(readFileSync(json, "utf8")).toBe(alias(wrapped.at(-1)!));
+  expect(readFileSync(jsonc, "utf8")).toBe(jsoncSource);
+
+  const codex = join(c.home, ".codex/config.toml");
+  mkdirSync(join(c.home, ".codex"));
+  const toml =
+    '# preserve the alias\n[mcp_servers.checks]\ncommand = "bun"\nargs = ["mcp-lsp-bridge.ts"]\n';
+  writeFileSync(codex, toml);
+  expect(
+    configure(c, ["--project", "--client", "codex"], false).clients[0].status,
+  ).toBe("other-scope");
+  expect(readFileSync(codex, "utf8")).toBe(toml);
+});
+
 test("preserve conflicting OpenCode files and report hosted connectors", () => {
   using c = fixture();
   const json = join(c.root, "opencode.json");
