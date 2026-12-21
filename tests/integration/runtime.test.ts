@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import {
+  mkdirSync,
   mkdtempSync,
   realpathSync,
   readFileSync,
@@ -407,6 +408,19 @@ test("serial batches preserve native identities, preload and coverage", async ()
     );
     expect(single.reason).toBeUndefined();
     expect(single.metrics).toHaveLength(1);
+    // A long checkout path must not consume argv space once per test.
+    const nested = join(root, "nested-" + "x".repeat(100));
+    mkdirSync(nested);
+    for (const file of files)
+      writeFileSync(
+        join(nested, file),
+        'import { test } from "bun:test"; test("selected", () => {});',
+      );
+    const shortRun = await runTests(nested, files, false, signal);
+    expect(shortRun.status).toBe("PASS");
+    expect(shortRun.metrics![0].argvBytes).toBe(
+      (await runTests(root, files, false, signal)).metrics![0].argvBytes,
+    );
     process.env.GUARDIAN_TEST_BATCHES = "serial";
     const result = await runTests(root, files, true, signal, { costs });
     expect(result.reason).toBeUndefined();

@@ -6,6 +6,33 @@ import { connect } from "./mcp-client";
 import { Session } from "../../packages/guardian/src/lsp/client";
 import { bunRuntime } from "../../packages/guardian/src/runtime";
 import { verifyRuntimeFence } from "./runtime-fence";
+import { gitExcludes } from "../../packages/guardian/src/lsp/lint";
+
+test("nested consumers track shared Git exclusions and reject malformed worktree links", () => {
+  const base = mkdtempSync(join(tmpdir(), "guardian-excludes-"));
+  try {
+    const nested = join(base, "app");
+    mkdirSync(nested);
+    const marker = join(base, ".git");
+    writeFileSync(marker, "broken");
+    expect(() => gitExcludes(nested)).toThrow(
+      "Invalid Git directory reference",
+    );
+    writeFileSync(marker, "gitdir: admin/trees/one\n");
+    mkdirSync(join(base, "admin/trees/one"), { recursive: true });
+    writeFileSync(join(base, "admin/trees/one/commondir"), "../..\n");
+    expect(gitExcludes(nested)).toBeUndefined();
+    mkdirSync(join(base, "admin/info"));
+    const exclude = join(base, "admin/info/exclude");
+    writeFileSync(exclude, "hidden.ts\n");
+    const first = gitExcludes(nested);
+    expect(first).toContain(exclude);
+    writeFileSync(exclude, "");
+    expect(gitExcludes(nested)).not.toBe(first);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
 
 test("tests and coverage require a stable and supported Bun even without lint", async () => {
   await verifyRuntimeFence([

@@ -91,9 +91,12 @@ function score(r: Row) {
     fallback: r.roles.filter((x) => x.fallback).length,
   };
 }
-export function studyReport(id: string) {
+export function studyReport(
+  id: string,
+  root = join(import.meta.dir, "../../../bin/full-study"),
+) {
   if (!/^full-[a-z0-9-]+$/.test(id)) throw Error("Invalid study ID");
-  const dir = join(import.meta.dir, "../../../bin/full-study", id);
+  const dir = join(root, id);
   const read = (name: string) =>
     JSON.parse(readFileSync(join(dir, name + ".json"), "utf8"));
   const manifest = read("manifest");

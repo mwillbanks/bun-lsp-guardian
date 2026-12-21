@@ -216,7 +216,10 @@ export function validateSessions(
   });
   if (new Set(ids).size !== ids.length) throw Error("Shared cache directory");
 }
-export function fieldPlan(args: string[]) {
+export function fieldPlan(
+  args: string[],
+  output = join(repository, "bin/benchmarks/field"),
+) {
   const phase = args[args.indexOf("--phase") + 1],
     seed = Number(args[args.indexOf("--seed") + 1]);
   if (args[0] !== "plan" || (phase !== "pilot" && phase !== "full"))
@@ -236,7 +239,7 @@ export function fieldPlan(args: string[]) {
   });
   if (!revision.success) throw Error("Missing revision");
   const runId = randomUUID();
-  const dir = join(repository, "bin/benchmarks/field", runId);
+  const dir = join(output, runId);
   mkdirSync(dir, { recursive: true });
   const summary = {
     runId,
@@ -268,4 +271,5 @@ export function fieldPlan(args: string[]) {
     { flag: "wx" },
   );
   console.log(JSON.stringify(summary));
+  return summary;
 }

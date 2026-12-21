@@ -416,7 +416,9 @@ export function createOpenCodeDriver({
   plugin,
   mode = "observe",
   qualificationPort,
+  executable,
 }: {
+  executable?: string;
   qualificationPort?: number;
   guardian: string;
   plugin?: string;
@@ -533,7 +535,7 @@ export function createOpenCodeDriver({
         ...(isolated ? { OPENCODE_DISABLE_MODELS_FETCH: "1" } : {}),
         OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
       };
-      const cli = Bun.which("opencode") ?? "opencode";
+      const cli = executable ?? Bun.which("opencode") ?? "opencode";
       let session: string | undefined;
       async function cleanup() {
         if (!session) return;

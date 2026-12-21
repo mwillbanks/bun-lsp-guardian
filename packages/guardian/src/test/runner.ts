@@ -3,7 +3,7 @@ import { bunRuntime, childEnvironment, missingRuntime } from "../runtime";
 import { coverage } from "./coverage";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { canonical } from "../workspace/inventory";
 import { classifyRun, type RunnerMetrics, type RunResult } from "./results";
 
@@ -25,6 +25,12 @@ function capacity() {
     )
   );
 }
+// Bun treats bare names as filters. Explicit paths relative to the child cwd
+// select exactly one file without repeating the checkout prefix for every test.
+function testPath(file: string) {
+  return "./" + file;
+}
+
 function argumentCost(arg: string) {
   return process.platform === "win32"
     ? arg.length * 2 + 3
@@ -136,7 +142,7 @@ export async function runTests(
       capacity() - fixed.reduce((n, arg) => n + argumentCost(arg), 0);
     const batches = planBatches(
       selected,
-      (file) => argumentCost(resolve(root, file)),
+      (file) => argumentCost(testPath(file)),
       available,
       costs,
       single,
@@ -197,7 +203,7 @@ async function runBatch(
   try {
     const junit = join(dir, "junit.xml");
     const args = argumentsFor(binary, dir, withCoverage);
-    for (const file of selected) args.push(resolve(root, file));
+    for (const file of selected) args.push(testPath(file));
     const timeout = remaining(end, 55000, now(), 0);
     const start = performance.now();
     const proc = Bun.spawn(args, {

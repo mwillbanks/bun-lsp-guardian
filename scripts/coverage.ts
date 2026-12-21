@@ -47,7 +47,7 @@ export function qualify(sources: string[], reports: string[]) {
       throw Error("Missing or truncated LCOV report");
     for (const record of records) {
       const path = realpathSync(/^SF:(.+)$/m.exec(record)?.[1] ?? "");
-      if (!expected.has(path)) continue;
+      // Account for every file uploaded to Codecov, including tooling and fixtures.
       const current = parse(record);
       const old = files.get(path);
       if (old) {
@@ -60,22 +60,30 @@ export function qualify(sources: string[], reports: string[]) {
       files.set(path, current);
     }
   }
-  let lines = 0,
-    hit = 0,
-    functions = 0,
-    called = 0;
-  for (const source of expected) {
-    const record = files.get(source);
-    if (!record) throw Error("Unmeasured runtime module: " + source);
-    lines += record.lines.size;
-    hit += [...record.lines.values()].filter(Boolean).length;
-    functions += record.functions;
-    called += record.called;
+  function totals(paths: Iterable<string>) {
+    let lines = 0,
+      hit = 0,
+      functions = 0,
+      called = 0;
+    for (const source of paths) {
+      const record = files.get(source);
+      if (!record) throw Error("Unmeasured runtime module: " + source);
+      lines += record.lines.size;
+      hit += [...record.lines.values()].filter(Boolean).length;
+      functions += record.functions;
+      called += record.called;
+    }
+    return { lines, hit, functions, called };
   }
+  const { hit, lines, called, functions } = totals(expected);
   const summary = `Guardian: ${hit}/${lines} lines, ${called}/${functions} functions`;
   if (100 * hit <= 95 * lines || 100 * called <= 95 * functions)
     throw Error(summary + " must exceed 95% each");
-  return summary;
+  const project = totals(files.keys());
+  const combined = `Project: ${project.hit}/${project.lines} lines`;
+  if (100 * project.hit < 95 * project.lines)
+    throw Error(combined + " must reach 95% across all LCOV inputs");
+  return summary + "\n" + combined;
 }
 
 if (import.meta.main) {
@@ -114,7 +122,12 @@ if (import.meta.main) {
         "--coverage-dir",
         output,
       ],
-      { cwd: root, stdout: "inherit", stderr: "inherit" },
+      {
+        cwd: root,
+        stdout: "inherit",
+        stderr: "inherit",
+        env: { ...process.env, GUARDIAN_REFERENCE_CAPTURE: "1" },
+      },
     );
     if (!run.success) throw Error("Coverage tests failed: " + name);
     reports.push(await Bun.file(resolve(output, "lcov.info")).text());

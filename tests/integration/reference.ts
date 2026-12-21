@@ -88,7 +88,7 @@ export function referenceTests(
   return { run, junit, identities };
 }
 
-function check(root: string, scenario: Scenario) {
+export function check(root: string, scenario: Scenario) {
   const dir = mkdtempSync(join(tmpdir(), "reference "));
   try {
     const files = [...new Bun.Glob("**/*.test.ts").scanSync({ cwd: root })]

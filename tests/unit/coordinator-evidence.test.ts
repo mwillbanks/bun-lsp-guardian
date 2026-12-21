@@ -109,6 +109,55 @@ test("interest isolation and receipt retention never turn historical evidence in
   expect(resources.read(saved.diagnosticsUri!)).toBeUndefined();
 });
 
+test("incomplete coverage cannot populate evidence and reused results require a final runtime fence", async () => {
+  let runs = 0;
+  const file = "a.test.ts";
+  const coordinator = new Coordinator(
+    "/",
+    {
+      scan: () => ({
+        fingerprint: "one",
+        tests: [file],
+        files: new Map([[file, "one"]]),
+      }),
+      graph: () => ({ edges: new Map(), uncertain: new Set() }),
+      clock: () => 0,
+      execute: async () => {
+        runs++;
+        return {
+          ...result(),
+          report:
+            runs === 1 ? "SF:a.ts\nDA:1,1" : "SF:a.ts\nDA:1,1\nend_of_record",
+        };
+      },
+    },
+    { hermetic: true },
+  );
+  try {
+    expect(await coordinator.verify({ kind: "coverage" })).toMatchObject({
+      status: "ERROR",
+      reason: "Incomplete coverage",
+      pending: 1,
+      verifiedGeneration: null,
+    });
+    expect(await coordinator.verify({ kind: "coverage" })).toMatchObject({
+      status: "PASS",
+      pending: 0,
+    });
+    const probes = ["before", "after"];
+    expect(
+      await coordinator.verify({
+        kind: "status",
+        probeRuntime: async () => probes.shift(),
+      }),
+    ).toMatchObject({ status: "STALE", verifiedGeneration: null });
+    expect(probes).toHaveLength(0);
+    expect(runs).toBe(2);
+  } finally {
+    await coordinator.close();
+  }
+});
+
 test("evidence refuses reports beyond its byte budget", () => {
   const e = new Evidence(2, 64);
   const r = result();

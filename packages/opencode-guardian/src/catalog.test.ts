@@ -49,5 +49,11 @@ test("status examples follow the discovered signature", () => {
     "get_status({files:[...],compact:true})",
   );
   expect(describe("{files?: string[]}")).toContain("get_status({files:[...]})");
+  expect(describe(`{"files"?: string[]; 'compact'?: boolean}`)).toContain(
+    "get_status({files:[...],compact:true})",
+  );
+  expect(describe("{notbrief?: boolean; filesExtra?: string[]}")).toBe(
+    "tools.guardian: get_status()",
+  );
   expect(describe("{}")).toBe("tools.guardian: get_status()");
 });

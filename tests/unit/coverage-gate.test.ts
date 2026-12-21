@@ -17,6 +17,17 @@ function report(lines = 20, functions = 20) {
     "end_of_record",
   ].join("\n");
 }
+test("project coverage counts non-runtime lines once and accepts exactly 95 percent", () => {
+  const other = import.meta.dir + "/lcov.test.ts";
+  const tool = (hits: number) => report(hits).replace(source, other);
+  expect(() => qualify([source], [report(), tool(17)])).toThrow(
+    "Project: 37/40",
+  );
+  expect(qualify([source], [report(), tool(17), tool(18)])).toContain(
+    "Project: 38/40 lines",
+  );
+});
+
 test("coverage rejects absent modules and incomplete evidence", () => {
   for (const data of [
     [],

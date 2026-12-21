@@ -1,10 +1,10 @@
 function hint(name: string, signature: string) {
   // OpenCode renders negotiated input properties in the search signature.
   const input = signature.slice(signature.indexOf("(") + 1).split("):", 1)[0]!;
-  const supports = (key: string) =>
-    new RegExp(`(?:^|[{,;])\\s*(?:${key}|"${key}"|'${key}')\\??\\s*:`).test(
-      input,
-    );
+  const keys = new Set<string>();
+  for (const match of input.matchAll(/(?:^|[{,;])\s*(["']?)(\w+)\1\??\s*:/g))
+    keys.add(match[2]!);
+  const supports = (key: string) => keys.has(key);
   if (name === "get_status") {
     const format = supports("brief")
       ? "brief:true"

@@ -145,8 +145,12 @@ type Client = Parameters<typeof observeCodex>[1];
 export function createCodexDriver({
   guardian,
   delivered,
+  executable,
+  codexHome,
 }: {
   guardian: string;
+  executable?: string;
+  codexHome?: string;
   delivered?: Client["delivered"];
 }): Driver {
   function path(f: Fixture) {
@@ -205,7 +209,7 @@ export function createCodexDriver({
         "code_mode",
       ])
         args.push("--disable", feature);
-      const home = process.env.CODEX_HOME;
+      const home = codexHome ?? process.env.CODEX_HOME;
       if (!home || !isAbsolute(home))
         throw new IsolationError("Missing isolated Codex home");
       const env = { PATH: path(f), CODEX_HOME: home };
@@ -225,7 +229,7 @@ export function createCodexDriver({
       let message = "",
         complete = false;
       const result = await execute(
-        [Bun.which("codex") ?? "codex", ...args, "-"],
+        [executable ?? Bun.which("codex") ?? "codex", ...args, "-"],
         f,
         signal,
         env,
