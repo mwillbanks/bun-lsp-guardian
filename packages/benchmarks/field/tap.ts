@@ -3,6 +3,7 @@ import { appendFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { isRecord } from "./usage";
+import { requestScopeHash } from "./cohorts";
 
 const [guardian, log] = process.argv.slice(2);
 if (!guardian || !log) throw Error("Expected Guardian executable and log");
@@ -141,17 +142,11 @@ process.stdin
             : "workspace",
         revision: meter.snapshot(),
         started: performance.timeOrigin + performance.now(),
-        scopeHash: new Bun.CryptoHasher("sha256")
-          .update(
-            JSON.stringify([
-              params.name,
-              isRecord(args) ? (args.scope ?? "workspace") : "workspace",
-              isRecord(args) && Array.isArray(args.files)
-                ? [...args.files].sort()
-                : [],
-            ]),
-          )
-          .digest("hex"),
+        scopeHash: requestScopeHash(
+          String(params.name),
+          isRecord(args) ? args.scope : undefined,
+          isRecord(args) ? args.files : undefined,
+        ),
       });
     }),
   )

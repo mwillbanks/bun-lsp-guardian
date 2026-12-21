@@ -23,6 +23,14 @@ const _meta = {
   },
 };
 
+export type ObserveStatus = (call: {
+  name: "get_coverage" | "get_status";
+  arguments: { scope?: string; files: string[] };
+  started: number;
+  finished: number;
+  evidence?: Fields;
+}) => void;
+
 // The stream and checkpoint share a transport, not a second verification owner.
 export async function openBroker(
   command: string,
@@ -234,32 +242,44 @@ export async function openBroker(
   return {
     close,
     assertConnected,
-    async status(files: string[], coverage: boolean, cancel: AbortSignal) {
+    async status(
+      files: string[],
+      coverage: boolean,
+      cancel: AbortSignal,
+      observe?: ObserveStatus,
+    ) {
       const name = coverage ? "get_coverage" : "get_status";
       const properties = tools.get(name);
       if (!properties || !Object.hasOwn(properties, "files"))
         throw Error("Guardian does not offer scoped " + name);
       const explicitlyScoped = !coverage && Object.hasOwn(properties, "scope");
-      // Acceptance needs full provider and execution evidence, not a receipt.
-      const result = await request(
-        "tools/call",
-        {
-          name,
-          arguments: explicitlyScoped
-            ? { scope: "affected", files }
-            : { files },
-        },
-        cancel,
-      );
-      cancel.throwIfAborted();
+      const args = explicitlyScoped ? { scope: "affected", files } : { files };
+      const params = { name, arguments: args } as const;
       assertConnected();
-      const evidence = record(result._meta)
-        ? result._meta["guardian/evidence"]
-        : undefined;
-      const value = evidence ?? result.structuredContent;
-      if (!record(value))
-        throw Error("Guardian verification evidence unavailable");
-      return value;
+      cancel.throwIfAborted();
+      const started = observe ? performance.timeOrigin + performance.now() : 0;
+      let evidence: Fields | undefined;
+      try {
+        // Acceptance needs full provider and execution evidence, not a receipt.
+        const result = await request("tools/call", params, cancel);
+        cancel.throwIfAborted();
+        assertConnected();
+        const metadata = record(result._meta)
+          ? result._meta["guardian/evidence"]
+          : undefined;
+        const value = metadata ?? result.structuredContent;
+        if (!record(value))
+          throw Error("Guardian verification evidence unavailable");
+        evidence = value;
+        return value;
+      } finally {
+        observe?.({
+          ...params,
+          started,
+          finished: performance.timeOrigin + performance.now(),
+          evidence,
+        });
+      }
     },
   };
 }

@@ -68,6 +68,12 @@ module.exports={snapshot,begin,processId};
 `;
 
 type Finish = Pick<Execution, "end" | "endRevision" | "outcome">;
+
+export type RequestMeasurement = {
+  started: number;
+  finished: number;
+  scopeHash: string;
+};
 export function setupObserver(fixture: Fixture, session: string) {
   const { root, cache } = fixture,
     bin = join(root, "node_modules/.bin");
@@ -119,11 +125,13 @@ child.exited.then(code=>process.exit(code));
     result: Record<string, unknown>,
     startRevision: string,
     freshnessReason = false,
+    measurement?: RequestMeasurement,
   ) {
     const end =
-      typeof result.finished === "number"
+      measurement?.finished ??
+      (typeof result.finished === "number"
         ? result.finished
-        : performance.timeOrigin + performance.now();
+        : performance.timeOrigin + performance.now());
     const endRevision = snapshot();
     const {
       ownerId,
@@ -139,10 +147,14 @@ child.exited.then(code=>process.exit(code));
       requestId,
       revision: startRevision,
       endRevision,
-      start: typeof result.started === "number" ? result.started : end,
+      start:
+        measurement?.started ??
+        (typeof result.started === "number" ? result.started : end),
       end,
       provider: "status",
-      unit: typeof result.scopeHash === "string" ? result.scopeHash : scope,
+      unit:
+        measurement?.scopeHash ??
+        (typeof result.scopeHash === "string" ? result.scopeHash : scope),
       inputs: JSON.stringify([ownerId, revision, generation, result.status]),
       flags: "",
       pending:

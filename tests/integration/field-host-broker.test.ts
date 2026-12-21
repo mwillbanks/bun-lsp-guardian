@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -10,6 +10,7 @@ import {
   withBroker,
   withFinalization,
 } from "../../packages/benchmarks/field/broker";
+import { requestScopeHash } from "../../packages/benchmarks/field/cohorts";
 import { setupObserver } from "../../packages/benchmarks/field/observe";
 import {
   planPairs,
@@ -36,7 +37,7 @@ for await (const line of createInterface({input:process.stdin})) {
   const reply = result => emit({id,result});
   if(method==="initialize") reply({protocolVersion:"2024-11-05"});
   if(method==="server/discover") reply({capabilities:{tools:{},extensions:{"io.modelcontextprotocol/events":{}}}});
-  if(method==="tools/list") reply({tools:["get_status","get_coverage","force_run"].map(name=>({name,inputSchema:{properties:{files:{},scope:{}}}}))});
+  if(method==="tools/list") reply({tools:["get_status","get_coverage","force_run"].map(name=>({name,inputSchema:{properties:read("mode")==="unscoped" ? {files:{}} : {files:{},scope:{}}}}))});
   if(method==="events/stream") {
     if(read("mode")==="reject") { emit({id,error:{message:"no"}}); continue; }
     const _meta = {"io.modelcontextprotocol/subscriptionId":id};
@@ -44,6 +45,8 @@ for await (const line of createInterface({input:process.stdin})) {
     emit({method:"notifications/events/event",params:{_meta,name:params.name,eventId:"1234567890abcdef",data:read("evidence")}});
   }
   if(method==="tools/call") {
+    if(read("mode")==="reject-call") { emit({id,error:{message:"call rejected"}}); continue; }
+    if(read("mode")==="invalid-call") { reply({structuredContent:null}); continue; }
     const value = read("evidence");
     if(params.name==="get_coverage") Object.assign(value,{scope:"targeted",complete:true,uncoveredLines:{}});
     reply({structuredContent:value,content:[{type:"text",text:JSON.stringify(value)}]});
@@ -155,63 +158,145 @@ test("passive owner streams publish matching evidence, cancel on close and clear
   expect(existsSync(mailbox)).toBe(false);
 }, 30000);
 
-test("managed checkpoints report coverage separately, reuse signoff, and forget closed sessions", async () => {
-  using env = host();
-  const { guardian, task, evidence, requests } = env;
-  const { fixture, signal } = task;
-  const waits: string[] = [],
-    measured: unknown[] = [];
-  const driver = withFinalization(actor, guardian, {
-    splitEdits: true,
-    coverage: (value) => measured.push(value),
-    toolWait: (name) => waits.push(name),
-  });
-  expect(
-    (await driver.turn({ ...task, arm: "cli" })).lifecycle,
-  ).toBeUndefined();
-  const close = await driver.setup!(fixture, "guardian", signal);
-  try {
-    expect(readFileSync(join(fixture.root, "AGENTS.md"), "utf8")).toContain(
-      "Host-managed verification",
+test.each([true, false])(
+  "managed checkpoints measure actual calls and reuse signoff with control enabled: %s",
+  async (instrumented) => {
+    using env = host();
+    const { guardian, task, evidence, requests, setMode } = env;
+    const { fixture, signal } = task;
+    if (!instrumented) setMode("unscoped");
+    const waits: string[] = [],
+      measured: unknown[] = [];
+    const driver = withFinalization(
+      actor,
+      guardian,
+      instrumented
+        ? {
+            splitEdits: true,
+            coverage: (value) => measured.push(value),
+            toolWait: (name) => waits.push(name),
+          }
+        : undefined,
     );
-    writeFileSync(join(fixture.root, "added.ts"), "export const a = 1;");
-    evidence("PASS");
-    const phases: string[] = [];
-    const result = await driver.turn({
-      ...task,
-      progress: (phase) => phases.push(phase),
-    });
-    expect(phases).toEqual(["boundary"]);
-    expect(result.lifecycle).toEqual({
-      role: "editor",
-      reason: "handoff",
-      success: true,
-      reused: false,
-    });
     expect(
-      (await driver.turn({ ...task, role: "signoff" })).lifecycle,
-    ).toMatchObject({ reason: "finalize", success: true, reused: true });
-    expect(waits).toEqual(["get_coverage", "get_status"]);
-    expect(measured).toMatchObject([{ scope: "targeted", complete: true }]);
-    expect(
-      requests()
-        .filter((r) => r.method === "tools/call")
-        .map((r) => r.params.arguments),
-    ).toEqual([
-      { files: ["added.ts"] },
-      { scope: "affected", files: ["added.ts"] },
-    ]);
-    expect(
-      task.observer
+      (await driver.turn({ ...task, arm: "cli" })).lifecycle,
+    ).toBeUndefined();
+    const close = await driver.setup!(fixture, "guardian", signal);
+    try {
+      expect(readFileSync(join(fixture.root, "AGENTS.md"), "utf8")).toContain(
+        "Host-managed verification",
+      );
+      writeFileSync(join(fixture.root, "added.ts"), "export const a = 1;");
+      evidence("PASS");
+      const phases: string[] = [];
+      let now = 0;
+      using clock = spyOn(performance, "now").mockImplementation(
+        () => (now += 37),
+      );
+      const [result, signoff] = await Promise.all([
+        driver.turn({
+          ...task,
+          progress: (phase) => phases.push(phase),
+        }),
+        driver.turn({ ...task, role: "signoff" }),
+      ]);
+      expect(phases).toEqual(["boundary"]);
+      expect(result.lifecycle).toEqual({
+        role: "editor",
+        reason: "handoff",
+        success: true,
+        reused: false,
+      });
+      expect(signoff.lifecycle).toMatchObject({
+        reason: "finalize",
+        success: true,
+        reused: true,
+      });
+      expect(waits).toEqual(instrumented ? ["get_coverage", "get_status"] : []);
+      expect(measured).toMatchObject(
+        instrumented ? [{ scope: "targeted", complete: true }] : [],
+      );
+      for (const value of measured) {
+        expect(value).not.toHaveProperty("started");
+        expect(value).not.toHaveProperty("finished");
+        expect(value).not.toHaveProperty("scopeHash");
+      }
+      expect(
+        requests()
+          .filter((r) => r.method === "tools/call")
+          .map((r) => r.params.arguments),
+      ).toEqual([
+        { files: ["added.ts"] },
+        instrumented
+          ? { scope: "affected", files: ["added.ts"] }
+          : { files: ["added.ts"] },
+      ]);
+      const observed = task.observer
         .collect()
-        .events.filter((e) => e.provider === "status")
-        .map((e) => e.requestId),
-    ).toEqual(["host-editor-targeted", "host-editor-affected"]);
-  } finally {
-    await close?.();
-  }
-  await expect(driver.turn(task)).rejects.toThrow("Missing Guardian session");
-}, 30000);
+        .events.filter((event) => event.provider === "status");
+      expect(
+        observed.map(({ requestId, unit, start, end }) => ({
+          requestId,
+          unit,
+          duration: end - start,
+        })),
+      ).toEqual([
+        {
+          requestId: "host-editor-targeted",
+          unit: requestScopeHash("get_coverage", undefined, ["added.ts"]),
+          duration: 37,
+        },
+        {
+          requestId: "host-editor-affected",
+          unit: requestScopeHash(
+            "get_status",
+            instrumented ? "affected" : undefined,
+            ["added.ts"],
+          ),
+          duration: 37,
+        },
+      ]);
+    } finally {
+      await close?.();
+    }
+    await expect(driver.turn(task)).rejects.toThrow("Missing Guardian session");
+  },
+  30000,
+);
+
+test.each(["reject-call", "invalid-call"])(
+  "managed checkpoints record unsuccessful wire calls: %s",
+  async (mode) => {
+    using env = host();
+    const { guardian, task, setMode, requests } = env;
+    const { fixture, signal } = task;
+    const driver = withFinalization(actor, guardian);
+    const close = await driver.setup!(fixture, "guardian", signal);
+    try {
+      writeFileSync(join(fixture.root, "added.ts"), "export const a = 1;");
+      setMode(mode);
+      let now = 0;
+      using clock = spyOn(performance, "now").mockImplementation(
+        () => (now += 37),
+      );
+      await driver.turn(task);
+      const calls = requests().filter((row) => row.method === "tools/call");
+      expect(calls).toHaveLength(1);
+      const rows = task.observer
+        .collect()
+        .events.filter((event) => event.provider === "status");
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        outcome: "unknown",
+        requestId: "host-editor-targeted",
+      });
+      expect(rows[0]!.end - rows[0]!.start).toBe(37);
+    } finally {
+      await close?.();
+    }
+  },
+  30000,
+);
 
 test("concurrent managed edits share a boundary and failed evidence blocks signoff", async () => {
   using env = host();
