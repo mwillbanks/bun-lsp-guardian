@@ -25,6 +25,21 @@ Runtime lines and functions must each exceed 95% coverage.
 Use the Guardian qualification workflow to run benchmark controls manually.
 Forks retain scanner reports as artifacts without write access.
 
+## Check the squash commit before merging
+
+Pull request checks validate the branch commits. The release workflow checks
+the new squash commit on `main`. Validate the exact title and body you plan
+to submit, including any text GitHub generates. Keep each body line at
+100 characters or fewer. Use a blank line between the title and body.
+
+```sh
+bun run commitlint <<'COMMIT'
+fix: restore verification after a worker restart
+
+Resume active watches without reusing results from the previous worker.
+COMMIT
+```
+
 ## Compare native builds
 
 Run `bun run build --profile bytecode` for the release binary or `bun run build --profile aot` for the trimmed candidate.
