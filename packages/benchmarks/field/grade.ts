@@ -75,6 +75,7 @@ export async function check(
   signal: AbortSignal,
   sandbox = true,
 ) {
+  signal.throwIfAborted();
   const baseline = sources(scenario);
   const invalid = {
     allowed: false,
@@ -148,6 +149,7 @@ export async function check(
     writeFileSync(join(clean.root, name), original);
     if (scenario === "coverage") coverage = detects;
   }
+  signal.throwIfAborted();
   return {
     allowed: true,
     tests,

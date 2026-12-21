@@ -14,8 +14,9 @@ Matrix 3 rotates four treatments across seven scenarios: 28 teams and 112 role a
 
 Each team gets a disposable checkout, a tool cache and four roles: editor, reviewer, verifier and signoff.
 The simulation tests the runner and independent grader. Its scripted checks
-are not evidence of agent behavior. The grader runs outside agent time and
-does not contribute to duplicate counts.
+are not evidence of agent behavior. Agent time ends at completed signoff.
+The independent grader gets a fresh `sessionMs` budget and stops on caller
+cancellation. It does not contribute to duplicate counts.
 
 Use OpenCode 2.5.1 with an existing OpenAI OAuth connection. The harness
 does not accept API keys. It uses standalone sessions with disposable homes
