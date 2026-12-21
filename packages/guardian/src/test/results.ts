@@ -84,11 +84,9 @@ export function classifyRun({
   if (expected.size !== selected.length)
     return infrastructure("Duplicate test file");
   let reason: string | undefined;
-  let suiteFailure = false;
   try {
     if (!xml) throw Error("Missing JUnit report");
     const { cases, suiteFailures, incomplete } = parseJUnit(xml);
-    suiteFailure = suiteFailures.length > 0;
     for (const message of suiteFailures)
       failures.push({
         file: "",
@@ -96,14 +94,12 @@ export function classifyRun({
         test: "bun test",
         message: message.slice(0, 8192),
       });
+    let duplicate: string | undefined;
     for (const item of cases) {
       const file = normalize(item.file);
       const identity = JSON.stringify([file, item.suite, item.test, item.line]);
       if (seen.has(identity))
-        return infrastructure(
-          "Duplicate JUnit testcase: " + item.test,
-          suiteFailure ? failures : [],
-        );
+        duplicate ??= "Duplicate JUnit testcase: " + item.test;
       seen.add(identity);
       if (metrics)
         metrics.fileMs[file] = (metrics.fileMs[file] ?? 0) + item.durationMs;
@@ -131,12 +127,16 @@ export function classifyRun({
         test: "bun test",
         message: "Incomplete JUnit report",
       });
-      return { ...infrastructure("Incomplete JUnit report"), failures };
+      reason = "Incomplete JUnit report";
     }
+    if (duplicate) return infrastructure(duplicate, failures);
   } catch (error) {
-    return infrastructure(String(error) + ": " + (output?.slice(-4096) ?? ""));
+    return infrastructure(
+      String(error) + ": " + (output?.slice(-4096) ?? ""),
+      failures,
+    );
   }
-  if (reason) return infrastructure(reason, suiteFailure ? failures : []);
+  if (reason) return infrastructure(reason, failures);
   if (failures.some(({ file }) => !file))
     return { status: "FAIL", outcomes: new Map(), failures };
   const missing = !expected.size || outcomes.size !== expected.size;

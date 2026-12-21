@@ -289,6 +289,13 @@ test("nested JUnit totals must agree with their own subtrees", () => {
 
 test.each([
   ["suite error", mixedReport],
+  ["foreign testcase", nestedReport.replace("b.test.ts", "foreign.test.ts")],
+  [
+    "duplicate foreign testcase",
+    '<testsuites><testsuite file="a.test.ts"><testcase name="passes"/></testsuite>' +
+      '<testsuite file="foreign.test.ts"><testcase name="fails"/>' +
+      '<testcase name="fails"><failure>Case failed</failure></testcase></testsuite></testsuites>',
+  ],
   [
     "Bun unhandled error",
     nestedReport
@@ -306,12 +313,29 @@ test.each([
   "mixed %s and case failures cannot verify or restore passing siblings",
   async (_kind, report) => {
     const mixed = classifyRun({ selected, xml: report, exitCode: 1 });
-    expect(mixed.status).toBe("FAIL");
+    const foreign = _kind.endsWith("foreign testcase");
+    if (_kind === "duplicate foreign testcase")
+      expect(mixed.reason).toBe("Duplicate JUnit testcase: fails");
+    expect(mixed.status).toBe(foreign ? "ERROR" : "FAIL");
     expect(mixed.outcomes.size).toBe(0);
     expect(mixed.identities).toBeUndefined();
     expect(mixed.failures).toEqual([
-      { file: "", line: 0, test: "bun test", message: "Suite setup failed" },
-      { file: selected[1], line: 0, test: "fails", message: "Case failed" },
+      ...(foreign
+        ? []
+        : [
+            {
+              file: "",
+              line: 0,
+              test: "bun test",
+              message: "Suite setup failed",
+            },
+          ]),
+      {
+        file: foreign ? "" : selected[1],
+        line: 0,
+        test: "fails",
+        message: "Case failed",
+      },
     ]);
 
     let fingerprint = "before";
@@ -329,7 +353,11 @@ test.each([
         clock: () => 0,
         execute: async (_root, files) => {
           calls.push(files);
-          if (files.length === selected.length) return mixed;
+          if (files.length === selected.length) {
+            if (fingerprint === "stale")
+              return { ...mixed, runtimeChanged: true };
+            return mixed;
+          }
           return {
             status: "PASS",
             outcomes: new Map([[selected[0], "passed"]]),
@@ -341,6 +369,15 @@ test.each([
     );
     try {
       await coordinator.verify(sibling);
+      fingerprint = "stale";
+      expect(await coordinator.verify({ kind: "status" })).toMatchObject({
+        status: "STALE",
+        verifiedGeneration: null,
+      });
+      fingerprint = "before";
+      expect(await coordinator.verify(sibling)).toMatchObject({
+        executedFiles: [selected[0]],
+      });
       fingerprint = "mixed";
       expect(await coordinator.verify({ kind: "status" })).toMatchObject({
         status: "FAIL",
@@ -356,6 +393,8 @@ test.each([
         executedFiles: [selected[0]],
       });
       expect(calls).toEqual([
+        [selected[0]],
+        selected,
         [selected[0]],
         selected,
         [selected[0]],

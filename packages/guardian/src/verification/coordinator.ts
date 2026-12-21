@@ -328,6 +328,9 @@ export class Coordinator {
         this.lastRunMs = Math.round((this.io.clock() - start) * 100) / 100;
         ran = true;
       }
+      // A later stale fence must not resurrect older overlapping evidence.
+      const unattributed = result.failures.some((failure) => !failure.file);
+      if (unattributed) this.evidence.invalidate(pending);
       cancel.throwIfAborted();
       // Fence before storing outcomes, including restored coverage. The probe
       // itself may alter the workspace, so reconcile only after it finishes.
@@ -358,8 +361,6 @@ export class Coordinator {
             };
           }
         }
-        const unattributed = result.failures.some((failure) => !failure.file);
-        if (unattributed) this.evidence.invalidate(pending);
         for (const identity of result.status === "ERROR" || unattributed
           ? []
           : (result.identities ?? [])) {

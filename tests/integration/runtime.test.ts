@@ -445,11 +445,20 @@ test("serial batches preserve native identities, preload and coverage", async ()
     const expired = await runTests(root, files, false, signal, { deadline: 0 });
     expect(expired.reason).toContain("deadline");
     expect(expired.outcomes.size).toBe(0);
+    writeFileSync(join(root, files[0]), 'throw Error("batch setup failed");');
+    const mixed = await runTests(root, files, false, signal, { costs });
+    expect(mixed.status).toBe("FAIL");
+    expect(mixed.outcomes.size).toBe(0);
+    expect(mixed.identities).toBeUndefined();
+    expect(mixed.failures[0].file).toBe("");
+    expect(mixed.failures[0].message).toContain("batch setup failed");
     writeFileSync(join(root, files[1]), 'process.kill(process.pid,"SIGKILL");');
     const killed = await runTests(root, files, false, signal, { costs });
     expect(killed.status).toBe("ERROR");
     expect(killed.reason).toContain("external");
     expect(killed.metrics?.[1].termination).toBe("external");
+    expect(killed.failures[0].file).toBe("");
+    expect(killed.failures[0].message).toContain("batch setup failed");
     expect(killed.outcomes.size).toBe(0);
     expect(killed.identities).toBeUndefined();
   } finally {

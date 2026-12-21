@@ -115,6 +115,13 @@ export async function runTests(
     failures: [],
     metrics,
   };
+  function finish(result: RunResult): RunResult {
+    if (combined.failures.some((failure) => !failure.file)) {
+      result.outcomes.clear();
+      result.identities = undefined;
+    }
+    return { ...result, failures: combined.failures, metrics };
+  }
   const reports: string[] = [];
   try {
     const mode = process.env.GUARDIAN_TEST_BATCHES;
@@ -127,7 +134,7 @@ export async function runTests(
       runtimeChanged: true,
       reason: "Bun runtime changed before test execution",
       metrics,
-      failures: [],
+      failures: combined.failures,
       outcomes: new Map(),
     });
     if (admittedRuntime !== undefined && tool?.key !== admittedRuntime)
@@ -162,9 +169,9 @@ export async function runTests(
       );
       signal.throwIfAborted();
       metrics.push(...(result.metrics ?? []));
-      if (result.status === "ERROR") return { ...result, metrics };
-      if (result.status === "FAIL") combined.status = "FAIL";
       for (const failure of result.failures) combined.failures.push(failure);
+      if (result.status === "ERROR") return finish(result);
+      if (result.status === "FAIL") combined.status = "FAIL";
       for (const [file, outcome] of result.outcomes)
         combined.outcomes.set(file, outcome);
       if (result.identities) {
@@ -173,18 +180,16 @@ export async function runTests(
       }
       if (result.report) reports.push(result.report);
     }
-    if (combined.failures.some((failure) => !failure.file))
-      combined.outcomes.clear();
     if (withCoverage && combined.status === "PASS")
       combined.report = reports.join("\n");
-    return combined;
+    return finish(combined);
   } catch (error) {
     signal.throwIfAborted();
     return {
       status: "ERROR",
       reason: String(error).slice(0, 8192),
       outcomes: new Map(),
-      failures: [],
+      failures: combined.failures,
       metrics,
     };
   }
