@@ -1,0 +1,19 @@
+CONTRIBUTING.md
+  s_000b65759ee36b::t_bfc66a74b8fef6 28-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ea15da1a6f53e7fb6e8aa0c7ade9dd7e0c47828e",
+  "prompts": {},
+  "sessions": {
+    "s_000b65759ee36b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2994c-cdb7-7232-82fb-8f14f3410108",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
