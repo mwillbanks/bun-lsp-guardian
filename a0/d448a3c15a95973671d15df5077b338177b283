@@ -1,0 +1,21 @@
+commitlint.config.mjs
+  s_000b65759ee36b::t_f3749732c59167 1-4
+CONTRIBUTING.md
+  s_000b65759ee36b::t_c4b2e90d8d3724 28-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a0d448a3c15a95973671d15df5077b338177b283",
+  "prompts": {},
+  "sessions": {
+    "s_000b65759ee36b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2994c-cdb7-7232-82fb-8f14f3410108",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
